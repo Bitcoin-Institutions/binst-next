@@ -58,7 +58,7 @@ pub const MAX_FEE_RATE: u64 = 50;
 /// - `parent_utxo`: the UTXO currently holding the parent inscription's sat.
 ///   **Required by the Ordinals provenance rule** — the reveal must spend it.
 pub async fn inscribe_serverless(
-    entity: &BinstEntity,
+    entity: crate::txbuilder::Body<'_>,
     fee_rate: u64,
     parent_inscription_id: Option<&str>,
     parent_utxo: Option<Utxo>,
@@ -129,6 +129,7 @@ pub async fn inscribe_serverless(
     let reveal_key = reveal_secret
         .x_only_public_key(&bitcoin::secp256k1::Secp256k1::new())
         .0;
+    let label = entity_label(entity.entity());
     let plan = build_commit_reveal(
         &reveal_key,
         entity,
@@ -141,7 +142,6 @@ pub async fn inscribe_serverless(
     )?;
     let estimated_fees = plan.estimated_fee;
     let commit_txid_planned = plan.commit_tx.compute_txid().to_string();
-    let label = entity_label(entity);
     // Saved before anything is signed: if the reveal never happens, this
     // descriptor spends the commit output back (Bitcoin Core / Sparrow import).
     // No copy, no signing.

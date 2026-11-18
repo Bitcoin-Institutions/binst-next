@@ -125,15 +125,56 @@ fn define_fields(document: &Document) -> (String, String, Vec<Step>) {
     {
         for index in 0..names.length() {
             let name = names.item(index).and_then(|n| n.dyn_into::<HtmlInputElement>().ok()).map(|i| i.value()).unwrap_or_default();
-            let action = actions
+            let picked = actions
                 .item(index)
                 .and_then(|n| n.dyn_into::<HtmlSelectElement>().ok())
                 .map(|s| s.value())
                 .unwrap_or_else(|| "approval".to_string());
-            steps.push(Step { name, action });
+            steps.push(step_from_fields(document, index, name, &picked));
         }
     }
     (input_value(document, "d-name"), input_value(document, "d-desc"), steps)
+}
+
+/// One define-form step: a plain v0 action, or a catalog type with the role
+/// and params typed under it.
+fn step_from_fields(document: &Document, index: u32, name: String, picked: &str) -> Step {
+    let Some(ty) = crate::steps::catalog().get(picked) else { return Step::plain(name, picked) };
+    let mut step = Step::plain(name, ty.action_type.clone());
+    step.kind = ty.id.clone();
+    let inputs = |selector: &str| {
+        document
+            .query_selector_all(&format!("{selector}[data-step=\"{index}\"]"))
+            .ok()
+            .map(|list| (0..list.length()).filter_map(|i| list.item(i)?.dyn_into::<HtmlInputElement>().ok()).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    if let Some(role) = inputs(".d-step-role").first() {
+        step.role = role.value().trim().to_string();
+    }
+    for input in inputs(".d-param") {
+        let raw = input.value().trim().to_string();
+        if raw.is_empty() {
+            continue;
+        }
+        let (name, kind) = (attr(&input, "data-name"), attr(&input, "data-kind"));
+        step.params.insert(name, param_value(&kind, &raw));
+    }
+    step
+}
+
+/// A typed param as JSON: numbers for amounts and counts, arrays for lists.
+/// A value that does not parse stays a string, and validation names it.
+fn param_value(kind: &str, raw: &str) -> serde_json::Value {
+    use serde_json::Value;
+    match kind {
+        "msat" | "sat" | "u64" => raw.replace('_', "").parse::<u64>().map(Value::from).unwrap_or_else(|_| Value::from(raw)),
+        "pubkey_list" | "string_list" => {
+            Value::Array(raw.split(',').map(str::trim).filter(|v| !v.is_empty()).map(Value::from).collect())
+        }
+        "hex" | "hex32" | "xonly" | "pubkey" => Value::from(raw.to_ascii_lowercase()),
+        _ => Value::from(raw),
+    }
 }
 
 /// The message for a clicked `[data-act]` element, if any.
@@ -253,7 +294,12 @@ fn message_for(document: &Document, el: &Element) -> Option<Msg> {
             Msg::ForgetRecovery(id)
         }
         "start-instance" => Msg::StartInstance { institution: inst, definition: id },
-        "execute-step" => Msg::ExecuteStep { institution: inst, definition: attr(el, "data-def"), address: id },
+        "execute-step" => Msg::ExecuteStep {
+            institution: inst,
+            definition: attr(el, "data-def"),
+            address: id,
+            evidence: input_value(document, "x-evidence"),
+        },
         _ => return None,
     })
 }
@@ -277,6 +323,18 @@ pub fn mount() {
     }) as Box<dyn Fn(web_sys::Event)>);
     document.add_event_listener_with_callback("click", on_click.as_ref().unchecked_ref()).ok();
     on_click.forget();
+
+    // Picking a step type re-renders the form so that type's params show.
+    let doc = document.clone();
+    let on_change = Closure::wrap(Box::new(move |event: web_sys::Event| {
+        let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
+        if target.class_list().contains("d-step-action") {
+            let (name, description, steps) = define_fields(&doc);
+            dispatch(Msg::DefineEdit { name, description, steps, then: DefineThen::Refresh });
+        }
+    }) as Box<dyn Fn(web_sys::Event)>);
+    document.add_event_listener_with_callback("change", on_change.as_ref().unchecked_ref()).ok();
+    on_change.forget();
 
     let doc = document.clone();
     let on_key = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {

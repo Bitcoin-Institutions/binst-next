@@ -63,9 +63,10 @@ fn run(effect: Effect) {
         Effect::StartInstance { institution, definition, steps } => {
             spawn(crate::actions::start_instance(institution, definition, steps))
         }
-        Effect::ExecuteStep { institution, definition, address, step } => {
-            spawn(crate::actions::execute_step(institution, definition, address, step))
+        Effect::ExecuteStep { institution, definition, address, step, data } => {
+            spawn(crate::actions::execute_step(institution, definition, address, step, data))
         }
+        Effect::LoadRecords { address, total } => spawn(crate::actions::load_records(address, total)),
         Effect::PollConfirmation { op, txid } => spawn(crate::actions::poll_confirmation(op, txid)),
         Effect::LoadMembers(id) => spawn(crate::members::load(id)),
         Effect::LoadAnnounced => spawn(crate::members::load_announced()),

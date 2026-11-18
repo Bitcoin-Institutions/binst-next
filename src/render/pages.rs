@@ -381,7 +381,15 @@ struct LabCard {
     adds: &'static str,
 }
 
-const LAB: [LabCard; 5] = [
+const LAB: [LabCard; 6] = [
+    LabCard {
+        slug: "steps",
+        title: "Step catalog",
+        badge: "Built · catalog v1 · checked in the browser",
+        badge_class: "badge-live",
+        what: "36 standard step types built on Lightning, Cashu, Fedimint, on-chain BTC and Nostr. A process definition names a type; executing the step records its evidence.",
+        adds: "Each type says what proves it, who can check that proof and whom it trusts. The checks this browser can run happen before a step is sent.",
+    },
     LabCard {
         slug: "nostr",
         title: "Nostr members and discovery",
@@ -468,8 +476,60 @@ fn announced(state: &AppState) -> String {
     )
 }
 
+/// The step catalog, family by family.
+fn catalog_page(card: &LabCard) -> String {
+    use crate::render::detail::{verify_badge_class, FAMILY_LABELS};
+    let catalog = crate::steps::catalog();
+    let mut families = String::new();
+    for (family, label) in FAMILY_LABELS {
+        let rows: String = catalog
+            .family(family)
+            .map(|t| {
+                let params = t
+                    .params
+                    .iter()
+                    .map(|p| format!("{}{}", esc(&p.name), if p.required { "" } else { "?" }))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let spec = t
+                    .spec
+                    .iter()
+                    .enumerate()
+                    .map(|(i, url)| format!(r#"<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>"#, esc(url), i + 1))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!(
+                    r#"<tr><td><code>{}</code><div class="muted">{}</div></td><td><span class="badge {}">{}</span></td><td>{}</td><td class="mono">{}</td><td class="mono">{}</td><td>{}</td><td>{spec}</td></tr>"#,
+                    esc(&t.id),
+                    esc(&t.title),
+                    verify_badge_class(t.verify),
+                    t.verify.label(),
+                    esc(&t.trust),
+                    if params.is_empty() { "—".to_string() } else { params },
+                    if t.evidence.is_empty() { "—".to_string() } else { esc(&t.evidence.join(", ")) },
+                    esc(&t.networks.join(", ")),
+                )
+            })
+            .collect();
+        families.push_str(&format!(
+            r#"<h2 id="family-{family}">{label}</h2><div class="table-wrap"><table class="catalog"><thead><tr><th>Type</th><th>Checked by</th><th>Trust</th><th>Params</th><th>Evidence</th><th>Networks</th><th>Spec</th></tr></thead><tbody>{rows}</tbody></table></div>"#
+        ));
+    }
+    format!(
+        r##"<section class="page"><nav class="crumbs" aria-label="Breadcrumb"><a href="#/lab">Lab</a><span>/</span><span>{title}</span></nav><span class="badge {}">{}</span><h1>{title}</h1><p class="lede">{}</p><p class="sub">{}</p>
+<div class="callout"><div><strong>Three levels of checking.</strong><p><span class="badge badge-live">Contract-verifiable</span> Citrea could check the evidence itself (SHA-256, BIP-340, ECDSA recovery, Bitcoin inclusion); the contract that does it is not deployed yet, so today this browser checks it. <span class="badge badge-pending">Attested by a role</span> a role's key vouches for it. <span class="badge badge-warn">Client-checked only</span> it needs a mint, a federation, a relay or DNS.</p></div></div>
+<p class="explain">Payments commit to their step with <code>binst_ref = sha256("BINST pay v1 / chain / instance / step / payer")</code>, carried in the invoice's description hash, the zap request or an OP_RETURN. Test networks only. Spec: STEPS-CATALOG.md in the repository.</p>{families}</section>"##,
+        card.badge_class,
+        card.badge,
+        card.what,
+        card.adds,
+        title = card.title,
+    )
+}
+
 fn lab(state: &AppState, page: Option<&str>) -> String {
     match page.and_then(|slug| LAB.iter().find(|c| c.slug == slug)) {
+        Some(card) if card.slug == "steps" => catalog_page(card),
         Some(card) if card.slug == "nostr" => format!(
             r##"<section class="page narrow"><nav class="crumbs" aria-label="Breadcrumb"><a href="#/lab">Lab</a><span>/</span><span>{}</span></nav><span class="badge {}">{}</span><h1>{}</h1><p class="lede">{}</p><p class="sub">{}</p><div class="callout"><div><strong>Open any institution's tree and choose “Members and roles”.</strong><p>Reading works for everyone. Binding a key and issuing roles need the holder's Bitcoin wallet and a NIP-07 Nostr signer.</p></div><a class="btn primary" href="#/institutions">My institutions</a></div>{}</section>"##,
             card.title, card.badge_class, card.badge, card.title, card.what, card.adds, announced(state)
@@ -570,7 +630,7 @@ mod tests {
             },
             definitions: vec![Definition {
                 id: "d".into(), name: "KYC".into(), description: String::new(),
-                steps: vec![Step { name: "a".into(), action: "approval".into() }],
+                steps: vec![Step::plain("a", "approval")],
                 provenance: Provenance::Verified,
                 instances: vec![
                     Instance { address: "0x1".into(), creator: String::new(), current_step: 1, total_steps: 3, completed: false },

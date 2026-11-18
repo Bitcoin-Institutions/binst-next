@@ -56,7 +56,7 @@ pub async fn inscribe_institution(name: String, description: String, website: St
         vault,
     });
     dispatch(Msg::CreateProgress("Waiting for your wallet to sign the commit. The page signs the reveal with a one-time key.".to_string()));
-    match inscribe_serverless(&entity, fee_rate, None, None).await {
+    match inscribe_serverless((&entity).into(), fee_rate, None, None).await {
         Ok(result) => dispatch(Msg::CreateDone(LocalInstitution {
             id: result.inscription_id,
             reveal_txid: result.reveal_txid,
@@ -82,8 +82,10 @@ pub async fn inscribe_definition(institution: String, name: String, description:
             return;
         }
     };
+    // Any catalog step makes this a v1 template (STEPS-CATALOG §4).
+    let v1 = steps.iter().any(|s| !s.kind.is_empty());
     let entity = BinstEntity::ProcessTemplate(ProcessTemplateBody {
-        v: 0,
+        v: if v1 { 1 } else { 0 },
         name: name.clone(),
         institution_id: institution.clone(),
         description: (!description.is_empty()).then(|| description.clone()),
@@ -94,7 +96,8 @@ pub async fn inscribe_definition(institution: String, name: String, description:
             .collect(),
     });
     dispatch(Msg::DefineProgress("Waiting for your wallet: sign the commit, then the institution's input in the reveal.".to_string()));
-    match inscribe_serverless(&entity, fee_rate, Some(&institution), Some(parent_utxo)).await {
+    let body = if v1 { template_v1_body(&entity, &steps) } else { (&entity).into() };
+    match inscribe_serverless(body, fee_rate, Some(&institution), Some(parent_utxo)).await {
         Ok(result) => dispatch(Msg::DefineDone(LocalDefinition {
             id: result.inscription_id,
             reveal_txid: result.reveal_txid,
@@ -105,6 +108,31 @@ pub async fn inscribe_definition(institution: String, name: String, description:
         })),
         Err(why) => dispatch(Msg::DefineFailed(friendly(&why))),
     }
+}
+
+/// A v1 template body: the typed entity plus `catalog` and, per catalog
+/// step, `step`, `role` and `params`.
+pub(crate) fn template_v1_body<'a>(entity: &'a BinstEntity, steps: &[Step]) -> crate::txbuilder::Body<'a> {
+    use serde_json::{Map, Value};
+    let mut top = Map::new();
+    top.insert("catalog".into(), Value::from(format!("{}@{}", crate::steps::catalog().catalog, crate::steps::catalog().version)));
+    let extras = steps
+        .iter()
+        .map(|s| {
+            let mut m = Map::new();
+            if !s.kind.is_empty() {
+                m.insert("step".into(), Value::from(s.kind.clone()));
+                if !s.role.is_empty() {
+                    m.insert("role".into(), Value::from(s.role.clone()));
+                }
+                if !s.params.is_empty() {
+                    m.insert("params".into(), Value::Object(s.params.clone()));
+                }
+            }
+            m
+        })
+        .collect();
+    crate::txbuilder::Body::Extended { entity, top, steps: extras }
 }
 
 /// Follow a Bitcoin transaction until it has one confirmation.
@@ -137,7 +165,8 @@ pub async fn start_instance(institution: String, definition: String, steps: Vec<
     let result = async {
         let factory = crate::storage::get_factory_address().ok_or("no factory address for this network")?;
         let names: Vec<String> = steps.iter().map(|s| s.name.clone()).collect();
-        let actions: Vec<String> = steps.iter().map(|s| s.action.clone()).collect();
+        // Catalog steps put their type on L2, so the instance commits to it.
+        let actions: Vec<String> = steps.iter().map(|s| s.l2_action().to_string()).collect();
         let (address, tx) = citrea::create_instance(&factory, &definition, &names, &actions).await?;
         crate::storage::save_instance_creation_tx(&address, &tx);
         Ok::<_, String>((address.to_lowercase(), tx))
@@ -147,9 +176,9 @@ pub async fn start_instance(institution: String, definition: String, steps: Vec<
     dispatch(Msg::InstanceStarted { institution, definition, result });
 }
 
-pub async fn execute_step(institution: String, definition: String, address: String, step: u32) {
+pub async fn execute_step(institution: String, definition: String, address: String, step: u32, data: String) {
     let result = async {
-        let tx = citrea::execute_step(&address, step).await?;
+        let tx = citrea::execute_step(&address, step, &data).await?;
         crate::storage::save_instance_step_tx(&address, step, &tx);
         // The step counts once the chain reports it; wait for that before
         // reloading, or the tree would still show the old step.
@@ -167,4 +196,24 @@ pub async fn execute_step(institution: String, definition: String, address: Stri
     .await
     .map_err(|why| friendly(&why));
     dispatch(Msg::StepExecuted { institution, definition, address, result });
+}
+
+/// Read every step's record (status, actor, evidence) of an instance.
+pub async fn load_records(address: String, total: u32) {
+    let mut records = Vec::new();
+    let mut failure = None;
+    for index in 0..total {
+        match citrea::get_step_record(&address, index).await {
+            Ok(r) => records.push(r),
+            Err(why) => {
+                failure = Some(why);
+                break;
+            }
+        }
+    }
+    let result = match failure {
+        None => Ok(records),
+        Some(why) => Err(crate::model::UserError::new("Could not read the step records", why)),
+    };
+    dispatch(Msg::RecordsLoaded { address, result });
 }

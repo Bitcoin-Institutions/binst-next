@@ -1,7 +1,7 @@
 //! The side panel: details of the selected node with its actions in place,
 //! and the define-process form.
 
-use crate::model::{short, Definition, Instance, NodeRef, Provenance, Tree};
+use crate::model::{short, Definition, Instance, NodeRef, Provenance, Step, Tree};
 use crate::render::common::{btc_address_url, btc_tx_url, citrea_address_url, copyable, esc, ext_link, txid_of};
 use crate::state::{AppState, Busy, DefineDraft};
 
@@ -104,7 +104,7 @@ fn step_list(def: &Definition, instance: Option<&Instance>) -> String {
             r#"<li class="step {class}"><span class="step-n">{}</span><span class="step-name">{}</span><span class="chip">{}</span>{}</li>"#,
             index + 1,
             esc(&step.name),
-            esc(&step.action),
+            esc(step.l2_action()),
             if status.is_empty() { String::new() } else { format!(r#"<span class="step-status">{status}</span>"#) }
         ));
     }
@@ -174,10 +174,14 @@ fn instance(state: &AppState, tree: &Tree, def: &Definition, inst: &Instance) ->
         &copyable(&format!("#/x/{}", inst.address), "Link to this instance"),
     ));
     body.push_str("</dl>");
+    body.push_str(&evidence_section(state, def, inst));
 
     if !inst.completed {
         let busy = matches!(&state.busy, Some(Busy::ExecutingStep(a)) if *a == inst.address);
         let next = def.steps.get(inst.current_step as usize).map(|s| s.name.as_str()).unwrap_or("next step");
+        if let Some(step) = def.steps.get(inst.current_step as usize).filter(|s| !s.kind.is_empty()) {
+            body.push_str(&evidence_input(step, inst));
+        }
         body.push_str(&format!(
             r#"<div class="actions"><button class="btn primary" data-act="execute-step" data-inst="{}" data-def="{}" data-id="{}"{}>{}</button></div>"#,
             esc(&tree.institution.id),
@@ -192,6 +196,152 @@ fn instance(state: &AppState, tree: &Tree, def: &Definition, inst: &Instance) ->
     panel("Instance", &def.name, &body)
 }
 
+/// What each executed step recorded on Citrea, with this browser's check.
+fn evidence_section(state: &AppState, def: &Definition, inst: &Instance) -> String {
+    use crate::evidence::{parse_step_data, verify_step, Verdict};
+    use crate::model::Load;
+    let body = match state.records.get(&inst.address) {
+        None | Some(Load::Idle) | Some(Load::Loading) => r#"<p class="progress"><i class="spinner"></i>Reading the step records on Citrea…</p>"#.to_string(),
+        Some(Load::Failed(e)) => format!(r#"<p class="form-error">{}: {}</p>"#, esc(&e.what), esc(&e.why)),
+        Some(Load::Ready(records)) => {
+            let mut out = String::new();
+            for (index, record) in records.iter().enumerate().filter(|(_, r)| r.status != 0) {
+                let step = def.steps.get(index).cloned().unwrap_or_default();
+                let status = if record.status == 2 { "Rejected" } else { "Completed" };
+                let (badge, text) = match parse_step_data(&record.data) {
+                    None if record.data.is_empty() => ("badge-muted", "No evidence recorded (a plain step).".to_string()),
+                    None => ("badge-muted", "Free-text data, not catalog evidence.".to_string()),
+                    Some((kind, _)) if kind != step.kind => {
+                        ("badge-warn", format!("Recorded as {kind}, but the definition says {}.", if step.kind.is_empty() { "a plain step" } else { &step.kind }))
+                    }
+                    Some((_, e)) => match verify_step(&step, &e, &inst.address, index as u32) {
+                        Ok(Verdict::Verified(t)) => ("badge-live", format!("✓ {t}")),
+                        Ok(Verdict::Unchecked(t)) => ("badge-pending", t),
+                        Err(why) => ("badge-warn", format!("✗ {why}")),
+                    },
+                };
+                let raw = if record.data.is_empty() {
+                    String::new()
+                } else {
+                    format!(r#"<details><summary>Recorded data</summary><pre class="mono">{}</pre></details>"#, esc(&record.data))
+                };
+                out.push_str(&format!(
+                    r#"<li class="evidence"><div><strong>{}. {}</strong> <span class="badge {badge}">{status}</span> <span class="muted mono">{}</span></div><p>{}</p>{raw}</li>"#,
+                    index + 1,
+                    esc(&step.name),
+                    esc(&short(&record.actor)),
+                    esc(&text),
+                ));
+            }
+            if out.is_empty() { r#"<p class="sub">No step has been executed yet.</p>"#.to_string() } else { format!(r#"<ul class="evidence-list">{out}</ul>"#) }
+        }
+    };
+    format!(r#"<h3 class="card-title">Evidence</h3>{body}<p class="explain">Checked in this browser from what Citrea recorded. The open pilot contract accepts any data, so a failed check means the step was recorded with bad evidence.</p>"#)
+}
+
+/// The evidence box for a catalog step about to be executed.
+fn evidence_input(step: &Step, inst: &Instance) -> String {
+    let Some(ty) = crate::steps::catalog().get(&step.kind) else { return String::new() };
+    let reference = crate::steps::binst_ref(crate::steps::CITREA_TESTNET, &inst.address, inst.current_step, None);
+    let reference = crate::evidence::hex(&reference);
+    let fields = if ty.evidence.is_empty() { "none".to_string() } else { ty.evidence.join(", ") };
+    format!(
+        r#"<div class="field evidence-input"><span>Evidence for “{}” <code>{}</code> <span class="badge {}">{}</span></span><textarea id="x-evidence" rows="5" spellcheck="false" placeholder='{{"{}": "…"}}'></textarea><p class="explain">JSON with: {}. A payment to this step commits to <code>binst_ref</code> {} (without a payer). The checks this browser can run happen before anything is sent.</p></div>"#,
+        esc(&step.name),
+        esc(&ty.id),
+        verify_badge_class(ty.verify),
+        ty.verify.label(),
+        esc(ty.evidence.first().map(String::as_str).unwrap_or("evidence")),
+        esc(&fields),
+        copyable(&reference, &short(&reference)),
+    )
+}
+
+/// The `<option>`s of a step's type picker: the four plain v0 actions, then
+/// the catalog grouped by family.
+fn step_type_options(step: &Step) -> String {
+    let current = if step.kind.is_empty() { step.action.as_str() } else { step.kind.as_str() };
+    let option = |value: &str, label: &str| {
+        format!(r#"<option value="{}"{}>{}</option>"#, esc(value), if value == current { " selected" } else { "" }, esc(label))
+    };
+    let mut out = String::from(r#"<optgroup label="Plain step">"#);
+    for (value, label) in ACTIONS {
+        out.push_str(&option(value, label));
+    }
+    out.push_str("</optgroup>");
+    let catalog = crate::steps::catalog();
+    for (family, label) in FAMILY_LABELS {
+        out.push_str(&format!(r#"<optgroup label="{label}">"#));
+        for ty in catalog.family(family) {
+            out.push_str(&option(&ty.id, &ty.title));
+        }
+        out.push_str("</optgroup>");
+    }
+    out
+}
+
+pub(crate) const FAMILY_LABELS: [(&str, &str); 5] =
+    [("ln", "Lightning"), ("cashu", "Cashu ecash"), ("fedimint", "Fedimint ecash"), ("btc", "On-chain BTC"), ("nostr", "Nostr")];
+
+/// The params and role of a catalog step, under its row.
+fn step_extra(index: usize, step: &Step, disabled: &str) -> String {
+    let Some(ty) = crate::steps::catalog().get(&step.kind) else { return String::new() };
+    let mut fields = format!(
+        r#"<label class="param"><span>role <em>optional</em></span><input class="d-step-role" data-step="{index}" type="text" maxlength="64" placeholder="e.g. example-treasurer" value="{}"{disabled}></label>"#,
+        esc(&step.role)
+    );
+    for p in &ty.params {
+        let value = match step.params.get(&p.name) {
+            Some(serde_json::Value::String(v)) => v.clone(),
+            Some(serde_json::Value::Array(list)) => {
+                list.iter().map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).collect::<Vec<_>>().join(", ")
+            }
+            Some(other) => other.to_string(),
+            None => String::new(),
+        };
+        fields.push_str(&format!(
+            r#"<label class="param"><span>{}{}</span><input class="d-param" data-step="{index}" data-name="{}" data-kind="{}" type="text" placeholder="{}" value="{}"{disabled}></label>"#,
+            esc(&p.name),
+            if p.required { "" } else { " <em>optional</em>" },
+            esc(&p.name),
+            esc(&p.kind),
+            esc(&param_hint(&p.kind)),
+            esc(&value),
+        ));
+    }
+    format!(
+        r#"<div class="step-extra"><p class="step-meta">{} <span class="badge {}">{}</span> <span class="trust">Trust: {}</span></p><div class="params">{fields}</div></div>"#,
+        esc(&ty.id),
+        verify_badge_class(ty.verify),
+        ty.verify.label(),
+        esc(&ty.trust),
+    )
+}
+
+pub(crate) fn verify_badge_class(v: crate::steps::Verify) -> &'static str {
+    match v {
+        crate::steps::Verify::C => "badge-live",
+        crate::steps::Verify::A => "badge-pending",
+        crate::steps::Verify::X => "badge-warn",
+    }
+}
+
+fn param_hint(kind: &str) -> String {
+    match kind {
+        "msat" => "millisatoshis".into(),
+        "sat" => "satoshis".into(),
+        "u64" => "number".into(),
+        "hex" => "hex".into(),
+        "hex32" => "32-byte hex".into(),
+        "xonly" => "x-only key, 64 hex".into(),
+        "pubkey" => "compressed key, 66 hex".into(),
+        "pubkey_list" | "string_list" => "comma-separated".into(),
+        "slug" => "lowercase-slug".into(),
+        "url" => "https://…".into(),
+        k => k.strip_prefix("enum:").map(|o| o.replace('|', " / ")).unwrap_or_default(),
+    }
+}
+
 /// The define-process form. Inputs are read when a button is pressed, so
 /// typing never re-renders the form.
 pub fn define_form(state: &AppState, draft: &DefineDraft) -> String {
@@ -199,16 +349,12 @@ pub fn define_form(state: &AppState, draft: &DefineDraft) -> String {
     let disabled = if draft.busy { " disabled" } else { "" };
     let mut steps = String::new();
     for (index, step) in draft.steps.iter().enumerate() {
-        let options: String = ACTIONS
-            .iter()
-            .map(|(value, label)| {
-                format!(r#"<option value="{value}"{}>{label}</option>"#, if *value == step.action { " selected" } else { "" })
-            })
-            .collect();
         steps.push_str(&format!(
-            r#"<div class="step-row"><span class="step-n">{n}</span><input class="d-step-name" type="text" maxlength="60" placeholder="Step name" aria-label="Step {n} name" value="{}"{disabled}><select class="d-step-action" aria-label="Step {n} action"{disabled}>{options}</select><button class="icon-btn" data-act="define-remove" data-index="{index}" aria-label="Remove step {n}"{}>×</button></div>"#,
+            r#"<div class="step-row"><span class="step-n">{n}</span><input class="d-step-name" type="text" maxlength="60" placeholder="Step name" aria-label="Step {n} name" value="{}"{disabled}><select class="d-step-action" aria-label="Step {n} type"{disabled}>{}</select><button class="icon-btn" data-act="define-remove" data-index="{index}" aria-label="Remove step {n}"{}>×</button></div>{}"#,
             esc(&step.name),
+            step_type_options(step),
             if draft.busy || draft.steps.len() == 1 { " disabled" } else { "" },
+            step_extra(index, step, disabled),
             n = index + 1,
         ));
     }
@@ -253,8 +399,8 @@ mod tests {
                 definitions: vec![Definition {
                     id: DEF.into(), name: "KYC".into(), description: String::new(),
                     steps: vec![
-                        Step { name: "Review".into(), action: "approval".into() },
-                        Step { name: "Sign".into(), action: "signature".into() },
+                        Step::plain("Review", "approval"),
+                        Step::plain("Sign", "signature"),
                     ],
                     provenance: Provenance::Verified,
                     instances: vec![Instance { address: ADDR.into(), creator: String::new(), current_step: 1, total_steps: 2, completed: false }],
@@ -314,7 +460,7 @@ mod tests {
         let mut draft = DefineDraft {
             institution: ID.into(),
             name: "On\"boarding".into(),
-            steps: vec![Step { name: "A".into(), action: "payment".into() }],
+            steps: vec![Step::plain("A", "payment")],
             ..DefineDraft::default()
         };
         let html = define_form(&s, &draft);
@@ -326,4 +472,47 @@ mod tests {
         assert!(html.contains("spinner"));
         assert!(html.contains(r#"data-act="define-submit" disabled"#));
     }
+
+    #[test]
+    fn define_form_shows_a_catalog_step_with_its_params() {
+        let s = state();
+        let mut step = Step::plain("example-dues-zap", "payment");
+        step.kind = "nostr.zap@1".into();
+        step.params.insert("amount_msat".into(), serde_json::json!(21000));
+        let draft = DefineDraft { institution: ID.into(), steps: vec![step], ..DefineDraft::default() };
+        let html = define_form(&s, &draft);
+        assert!(html.contains(r#"<option value="nostr.zap@1" selected>"#));
+        assert!(html.contains(r#"<optgroup label="Cashu ecash">"#));
+        assert!(html.contains(r#"data-name="amount_msat" data-kind="msat""#));
+        assert!(html.contains(r#"value="21000""#));
+        assert!(html.contains(r#"data-name="zapper_pubkey""#));
+        assert!(html.contains("Contract-verifiable"));
+        assert!(html.contains("d-step-role"));
+    }
+
+    #[test]
+    fn instance_panel_checks_recorded_evidence_and_asks_for_the_next() {
+        use crate::model::{Load, StepRecord};
+        let mut s = state();
+        let hash = "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925";
+        if let Some(Load::Ready(tree)) = s.trees.get_mut(ID) {
+            let def = &mut tree.definitions[0];
+            let mut reveal = Step::plain("example-grant-release", "signature");
+            reveal.kind = "ln.preimage-reveal@1".into();
+            reveal.params.insert("payment_hash".into(), serde_json::json!(hash));
+            def.steps = vec![reveal.clone(), reveal.clone(), reveal];
+            def.instances[0].total_steps = 3;
+            def.instances[0].current_step = 2;
+        }
+        let good = crate::evidence::step_data("ln.preimage-reveal@1", &serde_json::json!({ "preimage": "00".repeat(32) }));
+        let bad = crate::evidence::step_data("ln.preimage-reveal@1", &serde_json::json!({ "preimage": "01".repeat(32) }));
+        let rec = |data: String, status| StepRecord { status, actor: ADDR.into(), data, timestamp: 1 };
+        s.records.insert(ADDR.into(), Load::Ready(vec![rec(good, 1), rec(bad, 1), rec(String::new(), 0)]));
+        let html = detail(&s, &NodeRef::Instance { institution: ID.into(), address: ADDR.into() });
+        assert!(html.contains("✓ The preimage hashes"));
+        assert!(html.contains("✗ the preimage does not hash"));
+        assert!(html.contains(r#"id="x-evidence""#));
+        assert!(html.contains("ln.preimage-reveal@1"));
+    }
+
 }
