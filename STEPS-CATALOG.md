@@ -1,6 +1,6 @@
 # BINST step catalog v1 (proposal, 2026-11-16)
 
-Status: **approved 2026-11-16; S0 and S1 built** (catalog file and client-side verifiers, uncommitted). Open questions in §8 are still open; S0 assumed the proposed answers to Q1 (`v: 1`) and Q2 (catalog as a JSON file).
+Status: **approved 2026-11-16; S0 and S1 built** (committed 58cfc21 on `wip/steps-catalog`). Diego answered the §8 questions on 2026-11-18; §6 and §7 reflect those answers.
 
 The catalog defines a standard set of process step types built on payments, signatures and Nostr actions. It also plans one sample institution, `example-institution`, that uses them. Testnet only, never mainnet. Nothing here is broadcast or published.
 
@@ -191,26 +191,26 @@ NIP-46 (bunker, kind 24133) and NIP-07 are **signers** (§2.4), not step types. 
 
 ## 6. Sample institution: `example-institution`
 
-- **Name:** `example-institution`. **Description:** "Sample institution exercising the BINST step catalog. Testnet only."
+- **Name:** "Example Institution", with the slug `example-institution` in the Nostr `d` tag (Q8). **Description:** "Sample institution exercising the BINST step catalog. Testnet only."
 - Inscription IDs are txids and cannot start with "example". The names, slugs, roles, step names and Nostr `d` tags all do.
 - **Roles** (NIP-58, binst-next P4a): `example-treasurer`, `example-board-member` ×3 and `example-member`.
 - **Keys** are all test keys:
   - the holder's Taproot key on testnet4 (Diego's wallet);
-  - three board keys for the 2-of-3, which can come from three wallets (see Q4);
+  - three board keys for the 2-of-3: UniSat, Sparrow and a hardware signer (Q4);
   - one Nostr key per role;
-  - one Lightning node on Mutinynet or regtest.
+  - one Lightning node on Mutinynet (Q5).
 
 ### 6.1 Processes (each one is a testnet4 child inscription, template v1)
 | Process | Steps (name → type) | Families exercised |
 |---|---|---|
 | `example-membership-dues` | `example-dues-zap` → `nostr.zap@1` · `example-dues-receipt` → `nostr.label@1` (treasurer, `dues-paid`) · `example-member-badge` → `nostr.badge-award@1` | Lightning (LNURL-pay, BOLT11 under the zap), Nostr |
 | `example-membership-dues-ecash` | `example-dues-nutzap` → `nostr.nutzap@1` · `example-dues-redeemed` → `cashu.receive@1` · `example-dues-ecash-receipt` → `nostr.label@1` | Cashu (P2PK, DLEQ, swap), Nostr |
-| `example-board-approval` | `example-board-proposal` → `nostr.poll@1` · `example-board-vote` → `nostr.poll-tally@1` (2 of 3 board badges) · `example-board-chair-signoff` → `btc.bip322-sign@1` · `example-board-cosign` → `btc.psbt-cosign@1` (2-of-3 `multi_a`, pays out with `binst_ref` in `OP_RETURN`) | Nostr, on-chain (PSBT, BIP-322, inclusion) |
+| `example-board-approval` | `example-board-proposal` → `nostr.event-sign@1` (chair posts the proposal) · `example-board-vote` → `nostr.threshold-sign@1` (2 of 3 board keys sign the proposal id; NIP-88 polls left out while draft, Q7) · `example-board-chair-signoff` → `btc.bip322-sign@1` · `example-board-cosign` → `btc.psbt-cosign@1` (2-of-3 `multi_a`, pays out with `binst_ref` in `OP_RETURN`) | Nostr, on-chain (PSBT, BIP-322, inclusion) |
 | `example-member-onboarding` | `example-onboarding-login` → `ln.lnurl-auth@1` · `example-onboarding-nip05` → `nostr.nip05@1` · `example-onboarding-address` → `btc.bip322-sign@1` · `example-onboarding-badge` → `nostr.badge-award@1` | Lightning (auth), Nostr, on-chain signature |
 | `example-grant-escrow` | `example-grant-lock-ln` → `ln.hold-invoice@1` (hash H from the board) · `example-grant-lock-ecash` → `cashu.htlc-lock@1` (same H, refund to the funder after the locktime) · `example-grant-deliverable` → `nostr.event-sign@1` (grantee) · `example-grant-review` → `nostr.threshold-sign@1` (2 of 3 board) · `example-grant-release` → `ln.preimage-reveal@1`, which releases both locks at once | Lightning (hold invoice, preimage), Cashu (HTLC), Nostr |
-| `example-treasury` | `example-treasury-join` → `fedimint.join@1` · `example-treasury-pegin` → `fedimint.peg-in@1` · `example-treasury-payout` → `fedimint.ln-pay@1` · `example-treasury-reserve` → `btc.timelock@1` (CLTV reserve on testnet4) | Fedimint, Lightning, on-chain timelock |
+| `example-treasury` | `example-treasury-reserve` → `btc.timelock@1` (CLTV reserve on testnet4). The Fedimint steps (`fedimint.join`, `peg-in`, `ln-pay`) return once the browser SDK's LNv2 WASM panic is fixed (Q6) | on-chain timelock |
 
-Every family appears at least twice, and every process mixes at least two families. A second `example-board-approval` instance ends in **Rejected**, to show that path.
+Every family except Fedimint appears at least twice, and every process but `example-treasury` mixes at least two families. The `fedimint.*` types stay in the catalog. A second `example-board-approval` instance ends in **Rejected**, to show that path.
 
 ### 6.2 Where each part lives
 | Part | Medium |
@@ -218,17 +218,17 @@ Every family appears at least twice, and every process mixes at least two famili
 | The institution and the six templates | **testnet4 inscriptions** (children by spending the parent sat) |
 | The 2-of-3 treasury output and its spend; the CLTV reserve and its spend | **testnet4 transactions** |
 | One instance per template, plus the rejected one; every step execution with its evidence in `data` | **Citrea testnet** (R7 today; R8 once deployed) |
-| Issuer binding, roles, awards, receipts, poll and votes, deliverable, approvals, nutzap, 10019, revocation list | **Nostr events** |
-| Lightning payments (zap, hold invoice, Fedimint payout) and the peg-in | **Mutinynet or regtest** (not public chain state; a Lightning payment is never public, which is why the preimage and the signatures are the evidence) |
-| Ecash | **testnut.cashu.space** (fake ecash) and a test federation |
+| Issuer binding, roles, awards, receipts, board proposal and signatures, deliverable, approvals, nutzap, 10019, revocation list | **Nostr events** |
+| Lightning payments (zap, hold invoice) | **Mutinynet** (not public chain state; a Lightning payment is never public, which is why the preimage and the signatures are the evidence) |
+| Ecash | **testnut.cashu.space** (fake ecash) |
 
 ### 6.3 Transaction estimate
 | Medium | Count |
 |---|---|
 | testnet4 | institution 2 (commit + reveal) + 6 templates × 2 = 14 inscription txs (fewer if the stack planner batches children), plus treasury fund and spend (2) and reserve fund and spend (2) = **about 18**. Fees are a few thousand sats at 1–2 sat/vB. |
-| Citrea testnet | 7 `createInstance` + 23 step executions + 1 rejection = **about 31 txs** (about 190k gas each with R7). Plus one R8 factory deploy, which is Diego's. |
-| Nostr | binding 1, role definitions 3, awards about 6, step events about 14 (zap request and receipt, 2 labels, nutzap and 10019, poll and 2–3 votes, deliverable, 2 approvals), revocation list 1 = **about 25 events** |
-| Off-chain test rails | Lightning about 4 payments, Cashu about 4 mint/swap operations, Fedimint join, peg-in and payout |
+| Citrea testnet | 7 `createInstance` + 20 step executions + 1 rejection = **about 28 txs** (about 190k gas each with R7). Plus one R8 factory deploy, which is Diego's. |
+| Nostr | binding 1, role definitions 3, awards about 6, step events about 14 (zap request and receipt, 2 labels, nutzap and 10019, board proposal and 2 signatures, deliverable, 2 approvals), revocation list 1 = **about 25 events** |
+| Off-chain test rails | Lightning on Mutinynet about 3 payments, Cashu about 4 mint/swap operations |
 
 ### 6.4 Explorable without a wallet
 - binst-next gets a second featured ID, `EXAMPLE_ID`, and a bundled `assets/example.json` snapshot (the same mechanism as `featured.rs`). The home page and `#/institutions` list it next to the current featured institution.
@@ -248,19 +248,20 @@ Every family appears at least twice, and every process mixes at least two famili
 | S0 ✅ 2026-11-16 | `assets/steps-catalog.v1.json` (36 types) and `src/steps.rs` (catalog, ID format, params check, v1 step reader, `binst_ref`). `src/evidence.rs`: preimage, BOLT11 decode and payee recovery, Nostr event, k-of-n and zap checks, Cashu `hash_to_curve` and DLEQ, Merkle inclusion, `btc.pay` output check. 21 new tests, using the BOLT11 and NUT-00/12 vectors. Not wired into the UI yet. | binst-next worktree |
 | S1 ✅ 2026-11-16 | Define form: the step-type picker lists the four plain actions and the catalog by family, with a role and typed params under a catalog step; params are checked before inscribing. A template with any catalog step is inscribed as `v: 1` with `catalog`, `step`, `role` and `params`; the loader reads them back. `createInstance` gets the catalog ID as the step's action type. Execute: a catalog step asks for evidence JSON, runs the browser's checks, and sends `{"t": type, "e": evidence}` as `data` (plain steps still send `""`). The instance panel reads `getStepState` per step and shows each record's verdict. `#/lab/steps` lists the catalog. | binst-next |
 | S2 | Upstream `StepDef` v1 and the schema `$defs` | binst-protocol (needs Diego's OK) |
-| S3 | R8 verifier contract and Hardhat tests, then the protocol review | binst-pilot (new files only) |
+| S3 | R8 verifier contract and Hardhat tests, then the protocol review. **Waits until R7 is reviewed and deployed** (Q3); until then **C** means "checked by the browser and explorer" | binst-pilot (new files only) |
 | **M4** | **Diego creates `example-institution` and its templates** (about 14 signatures), runs the instances, and approves publishing the Nostr events | Diego |
+| S5 | Inscribe the catalog on testnet4 once it stops changing, and let v1 templates cite its inscription ID (Q2) | binst-next, testnet4 (Diego's OK) |
 | S4 | Generate the `example.json` snapshot, add the featured entry, and update the book's catalog page | binst-next, book |
 
-## 8. Open design questions
-1. **Template schema:** a `v: 1` bump (proposed), or extra optional fields under `v: 0`? The extra fields would break v0 JSON-schema validation, which uses `additionalProperties: false`.
-2. **Where the catalog lives:** a JSON file in binst-next (proposed), or also an inscription that templates cite by ID, which would make it immutable and citable?
-3. **The R8 contract:** build it now, or keep **C** as "verifiable by the explorer" until R7 is reviewed and deployed?
-4. **Board keys:** which three signers make the 2-of-3, for example UniSat, Sparrow and a hardware signer? This ties into `WALLETS.md` A0/W-phases.
-5. **Lightning network:** Mutinynet (public faucet, 30-second blocks, but zaps need an LNURL server with a `nostrPubkey`) or regtest via Polar, which is private but still verifiable through preimages and signatures?
-6. **Fedimint:** run our own test federation (devimint), or try Fedi Alpha on Mutinynet, which is unverified? Or drop `example-treasury` to `btc.timelock` alone until the Fedimint browser SDK settles?
-7. **NIP-88** is draft: keep `nostr.poll@1`, or use `nostr.threshold-sign@1` alone for the board vote?
-8. **Display name:** `example-institution` exactly, or "Example Institution" with the slug in a `d` tag?
+## 8. Design decisions (Diego, 2026-11-18)
+1. **Template schema:** `v: 1` bump. v0 readers keep `action_type`; S2 adds v1 to binst-protocol.
+2. **Catalog:** JSON file in binst-next for now; inscribe it on testnet4 once stable (S5).
+3. **R8:** after R7 is reviewed and deployed. Until then **C** is verified by the browser and explorer only.
+4. **Board keys:** UniSat, Sparrow and a hardware signer for the 2-of-3.
+5. **Lightning network:** Mutinynet. Zaps need an LNURL server with a `nostrPubkey`.
+6. **Fedimint:** `example-treasury` is `btc.timelock` alone until the browser SDK settles; the `fedimint.*` types stay in the catalog.
+7. **NIP-88:** board votes use `nostr.threshold-sign@1`; `nostr.poll@1` stays in the catalog, marked draft, out of the example.
+8. **Display name:** "Example Institution", slug `example-institution` in the `d` tag.
 
 ## 9. Notes from S0
 - BOLT11: with no `n` field, a high-S signature is accepted and recovers what libsecp256k1 recovers for (r, s, recid) as given. The spec's high-S vector recovers `02d0139c…7803d`, not the low-S vector's node, so the test checks that key. With an `n` field, a high-S signature fails, as BOLT11 requires.
