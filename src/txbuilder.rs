@@ -29,7 +29,7 @@ const MAX_PUSH: usize = 520;
 // ── Types ────────────────────────────────────────────────────────
 
 /// A spendable UTXO provided by the user (from wallet or manual entry).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Utxo {
     pub outpoint: OutPoint,
     pub amount: Amount,
@@ -292,7 +292,10 @@ pub fn build_commit_reveal(
         .map(|u| TxIn {
             previous_output: u.outpoint,
             script_sig: ScriptBuf::new(),
-            sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+            // No RBF signal: a fee bump that replaces the commit would change
+            // its txid and void the reveal (and parent signature) signed
+            // against it. Wallets then offer CPFP, which keeps the txid.
+            sequence: Sequence::ENABLE_LOCKTIME_NO_RBF,
             witness: Witness::default(),
         })
         .collect();

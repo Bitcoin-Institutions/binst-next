@@ -227,6 +227,8 @@ pub struct AppState {
     pub import_error: Option<String>,
     /// The PSBT hand-off dialog, while a signer outside the browser is needed.
     pub handoff: Option<Handoff>,
+    /// Chain status of each kept reveal key, by planned commit txid.
+    pub recovery_chain: std::collections::BTreeMap<String, crate::recovery::ChainStatus>,
     pub toasts: Vec<Toast>,
     /// Toasts raised during the current update, waiting for their expiry effect.
     new_toasts: Vec<u32>,
@@ -259,6 +261,7 @@ impl AppState {
             settings: crate::settings::Settings::default(),
             import_error: None,
             handoff: None,
+            recovery_chain: Default::default(),
             toasts: Vec::new(),
             new_toasts: Vec::new(),
             next_id: 1,
@@ -405,6 +408,12 @@ pub enum Msg {
     HandoffCamera(bool),
 
     SettingsRestored(crate::settings::Settings),
+    /// A kept reveal key's commit, as seen on chain.
+    RecoveryChain(String, crate::recovery::ChainStatus),
+    /// A kept reveal key was dropped because its reveal confirmed.
+    RecoveryPruned(String),
+    /// The custom servers answered the chain check (or failed it).
+    SettingsChecked(crate::settings::Settings, Result<(), String>),
     SaveSettings(crate::settings::Settings),
     ForgetRecovery(String),
 }
@@ -450,6 +459,8 @@ pub enum Effect {
     StartCamera,
     StopCamera,
     SaveSettings,
+    CheckSettings(crate::settings::Settings),
+    CheckRecovery,
     ForgetRecovery(String),
 }
 
@@ -457,6 +468,17 @@ const MAX_NAME: usize = 80;
 const MAX_STEPS: usize = 12;
 
 /// Apply a message. Returns the effects to run.
+fn apply_settings(state: &mut AppState, settings: crate::settings::Settings, fx: &mut Vec<Effect>) {
+    let indexer_changed = settings.ord_url != state.settings.ord_url;
+    state.settings = settings;
+    fx.push(Effect::SaveSettings);
+    state.toast(ToastKind::Success, "Settings saved");
+    if indexer_changed {
+        state.trees.clear();
+        state.mine = Load::Idle;
+    }
+}
+
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     let mut fx = Vec::new();
     match msg {
@@ -489,7 +511,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     state.members_error = None;
                 }
                 Route::Instance { address } => fx.push(Effect::ResolveInstance(address.clone())),
-                Route::Settings => {}
+                Route::Settings => fx.push(Effect::CheckRecovery),
                 Route::New => {
                     if state.create.step == CreateStep::Done {
                         state.create = CreateState::default();
@@ -663,20 +685,27 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
         }
         // ── Settings ─────────────────────────────────────────────
-        Msg::SettingsRestored(settings) => state.settings = settings,
+        Msg::SettingsRestored(settings) => {
+            state.settings = settings;
+            // Prune reveal keys whose reveal confirmed since the last visit.
+            fx.push(Effect::CheckRecovery);
+        }
         Msg::SaveSettings(settings) => match settings.normalized() {
+            Ok(settings) if settings == crate::settings::Settings::default() => apply_settings(state, settings, &mut fx),
             Ok(settings) => {
-                let indexer_changed = settings.ord_url != state.settings.ord_url;
-                state.settings = settings;
-                fx.push(Effect::SaveSettings);
-                state.toast(ToastKind::Success, "Settings saved");
-                if indexer_changed {
-                    state.trees.clear();
-                    state.mine = Load::Idle;
-                }
+                state.toast(ToastKind::Info, "Checking your servers…");
+                fx.push(Effect::CheckSettings(settings));
             }
             Err(why) => state.toast(ToastKind::Error, why),
         },
+        Msg::RecoveryChain(commit, status) => {
+            state.recovery_chain.insert(commit, status);
+        }
+        Msg::RecoveryPruned(commit) => {
+            state.recovery_chain.remove(&commit);
+        }
+        Msg::SettingsChecked(settings, Ok(())) => apply_settings(state, settings, &mut fx),
+        Msg::SettingsChecked(_, Err(why)) => state.toast(ToastKind::Error, format!("Not saved: {why}")),
         Msg::ForgetRecovery(commit_txid) => fx.push(Effect::ForgetRecovery(commit_txid)),
 
         // ── Trees ────────────────────────────────────────────────
@@ -837,7 +866,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.create.error = Some(why);
         }
         Msg::CreateReset => state.create = CreateState { fee_rate: state.create.fee_rate, ..CreateState::default() },
-        Msg::FeeRate(rate) => state.create.fee_rate = rate.clamp(1, 50),
+        Msg::FeeRate(rate) => state.create.fee_rate = rate.clamp(1, crate::inscribe::MAX_FEE_RATE),
 
         // ── Define process ───────────────────────────────────────
         Msg::DefineOpen(institution) => {
@@ -1441,5 +1470,33 @@ mod tests {
         assert_eq!(s.zoom, 160);
         update(&mut s, Msg::Zoom(0));
         assert_eq!(s.zoom, 100);
+    }
+
+    #[test]
+    fn custom_servers_are_saved_only_after_the_chain_check() {
+        use crate::settings::Settings;
+        let mut s = AppState::new(ID);
+        let mine = Settings { ord_url: "http://127.0.0.1:8080/".into(), ..Default::default() };
+        let fx = update(&mut s, Msg::SaveSettings(mine));
+        assert!(fx.iter().any(|e| matches!(e, Effect::CheckSettings(c) if c.ord_url == "http://127.0.0.1:8080")));
+        assert!(fx.iter().all(|e| !matches!(e, Effect::SaveSettings)));
+        assert_eq!(s.settings, Settings::default());
+        let checked = Settings { ord_url: "http://127.0.0.1:8080".into(), ..Default::default() };
+        let fx = update(&mut s, Msg::SettingsChecked(checked.clone(), Err("not testnet4".into())));
+        assert!(fx.iter().all(|e| !matches!(e, Effect::SaveSettings)));
+        assert_eq!(s.settings, Settings::default());
+        let fx = update(&mut s, Msg::SettingsChecked(checked.clone(), Ok(())));
+        assert!(fx.iter().any(|e| matches!(e, Effect::SaveSettings)));
+        assert_eq!(s.settings, checked);
+        // Clearing back to the defaults needs no check.
+        let fx = update(&mut s, Msg::SaveSettings(Settings::default()));
+        assert!(fx.iter().any(|e| matches!(e, Effect::SaveSettings)));
+    }
+
+    #[test]
+    fn a_server_fee_rate_is_capped() {
+        let mut s = AppState::new(ID);
+        update(&mut s, Msg::FeeRate(900));
+        assert_eq!(s.create.fee_rate, crate::inscribe::MAX_FEE_RATE);
     }
 }

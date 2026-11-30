@@ -6,6 +6,8 @@
 //! output back. The key controls only the commit output (the reveal fee plus
 //! 546 sats), never the user's wallet. It sits in localStorage unencrypted:
 //! there is nothing to encrypt it with that this page would not also hold.
+//! A record is pruned on its own once its reveal confirms, and the descriptor
+//! is never written into the page's DOM: copying reads it from storage.
 
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +27,9 @@ pub struct Record {
     pub reveal_hex: String,
     /// `rawtr(<WIF>)#checksum`.
     pub descriptor: String,
+    /// The commit output's address, to see what reached the chain.
+    #[serde(default)]
+    pub commit_address: String,
     pub label: String,
     pub created_ms: u64,
 }
@@ -73,4 +78,80 @@ pub fn forget(commit_txid: &str) {
     let mut all = list();
     all.retain(|r| r.commit_txid != commit_txid);
     write(&all);
+}
+
+/// Where a kept record stands on chain (checked when Settings opens).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChainStatus {
+    /// Nothing pays the commit address yet.
+    CommitNotSeen,
+    /// The planned commit is in the mempool or a block.
+    CommitSeen { confirmed: bool },
+    /// A different transaction pays the commit address: the commit was
+    /// replaced (fee-bumped), so the saved reveal no longer fits it.
+    Replaced(String),
+}
+
+/// Classify esplora's `/address/{commit_address}/txs` answer.
+pub fn classify_commit(planned: &str, commit_address: &str, txs: &serde_json::Value) -> ChainStatus {
+    let funding = txs.as_array().into_iter().flatten().find(|tx| {
+        tx["vout"].as_array().into_iter().flatten().any(|o| o["scriptpubkey_address"].as_str() == Some(commit_address))
+    });
+    match funding {
+        None => ChainStatus::CommitNotSeen,
+        Some(tx) if tx["txid"].as_str() == Some(planned) => ChainStatus::CommitSeen {
+            confirmed: tx["status"]["confirmed"].as_bool().unwrap_or(false),
+        },
+        Some(tx) => ChainStatus::Replaced(tx["txid"].as_str().unwrap_or("").to_string()),
+    }
+}
+
+/// Drop records whose reveal confirmed, and report the others' chain status.
+pub async fn check_all() {
+    use crate::fetch::fetch_text;
+    let base = crate::settings::esplora_base();
+    for r in list() {
+        if !r.reveal_txid.is_empty() {
+            let body = fetch_text(&format!("{base}/tx/{}/status", r.reveal_txid)).await.unwrap_or_default();
+            let confirmed = serde_json::from_str::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|v| v["confirmed"].as_bool())
+                .unwrap_or(false);
+            if confirmed {
+                forget(&r.commit_txid);
+                crate::store::dispatch(crate::state::Msg::RecoveryPruned(r.commit_txid.clone()));
+                continue;
+            }
+        }
+        if r.commit_address.is_empty() {
+            continue;
+        }
+        let Ok(body) = fetch_text(&format!("{base}/address/{}/txs", r.commit_address)).await else { continue };
+        let Ok(txs) = serde_json::from_str::<serde_json::Value>(&body) else { continue };
+        let status = classify_commit(&r.commit_txid, &r.commit_address, &txs);
+        crate::store::dispatch(crate::state::Msg::RecoveryChain(r.commit_txid.clone(), status));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLANNED: &str = "aa00000000000000000000000000000000000000000000000000000000000000";
+    const ADDR: &str = "tb1pcommit";
+
+    #[test]
+    fn commit_status_from_address_history() {
+        let none = serde_json::json!([]);
+        assert_eq!(classify_commit(PLANNED, ADDR, &none), ChainStatus::CommitNotSeen);
+        let seen = serde_json::json!([{ "txid": PLANNED, "status": { "confirmed": true },
+            "vout": [{ "scriptpubkey_address": ADDR, "value": 1000 }, { "scriptpubkey_address": "tb1pchange" }] }]);
+        assert_eq!(classify_commit(PLANNED, ADDR, &seen), ChainStatus::CommitSeen { confirmed: true });
+        // The reveal spends the commit output: it lists the address only in vin.
+        let bumped = serde_json::json!([
+            { "txid": "cc", "vin": [{ "prevout": { "scriptpubkey_address": ADDR } }], "vout": [{ "scriptpubkey_address": "tb1pme" }] },
+            { "txid": "bb", "status": { "confirmed": false }, "vout": [{ "scriptpubkey_address": ADDR }] }
+        ]);
+        assert_eq!(classify_commit(PLANNED, ADDR, &bumped), ChainStatus::Replaced("bb".into()));
+    }
 }

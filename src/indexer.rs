@@ -142,6 +142,26 @@ pub(crate) fn parse_ord_inscription(v: &serde_json::Value) -> Result<IndexedInsc
     Ok(IndexedInscription { id, address, output, parents, height })
 }
 
+/// Whether ord's `GET /output/<txid:vout>` JSON shows inscriptions or runes on
+/// the output. Runes are a map in recent ord and a list of pairs in older ones.
+pub(crate) fn ord_output_carries_assets(v: &serde_json::Value) -> bool {
+    let non_empty = |x: Option<&serde_json::Value>| match x {
+        Some(serde_json::Value::Array(a)) => !a.is_empty(),
+        Some(serde_json::Value::Object(o)) => !o.is_empty(),
+        _ => false,
+    };
+    non_empty(v.get("inscriptions")) || non_empty(v.get("runes"))
+}
+
+/// Ask the user's ord whether an outpoint carries inscriptions or runes.
+pub(crate) async fn ord_output_carries_assets_at(outpoint: &str) -> Result<bool, String> {
+    let ord = crate::settings::ord_base().ok_or("no ord server set")?;
+    let v = fetch_ord_json(&format!("{ord}/output/{outpoint}")).await.map_err(|e| {
+        format!("Could not check {outpoint} for inscriptions on your ord server, so nothing was spent: {e}")
+    })?;
+    Ok(ord_output_carries_assets(&v))
+}
+
 /// Parse ord's `GET /address/<address>` JSON (needs `--index-addresses`).
 pub(crate) fn parse_ord_address(v: &serde_json::Value) -> Vec<String> {
     v.get("inscriptions")
@@ -332,6 +352,19 @@ mod tests {
         let addr = serde_json::json!({ "outputs": ["ab:1"], "inscriptions": [PARENT, CHILD], "sat_balance": 1 });
         assert_eq!(parse_ord_address(&addr), vec![PARENT.to_string(), CHILD.to_string()]);
         assert!(parse_ord_inscription(&serde_json::json!({})).is_err());
+    }
+
+    #[test]
+    fn ord_output_assets_are_detected() {
+        let plain = serde_json::json!({ "value": 50000, "inscriptions": [], "runes": {}, "spent": false });
+        assert!(!ord_output_carries_assets(&plain));
+        assert!(!ord_output_carries_assets(&serde_json::json!({ "value": 50000 })));
+        let inscribed = serde_json::json!({ "value": 10000, "inscriptions": [PARENT], "runes": {} });
+        assert!(ord_output_carries_assets(&inscribed));
+        let runes_map = serde_json::json!({ "inscriptions": [], "runes": { "UNCOMMON•GOODS": { "amount": 1 } } });
+        assert!(ord_output_carries_assets(&runes_map));
+        let runes_list = serde_json::json!({ "inscriptions": null, "runes": [["UNCOMMON•GOODS", { "amount": 1 }]] });
+        assert!(ord_output_carries_assets(&runes_list));
     }
 
     #[test]

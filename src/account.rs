@@ -11,7 +11,7 @@ use std::str::FromStr;
 use bitcoin::bip32::{ChildNumber, DerivationPath, Fingerprint, Xpub};
 use bitcoin::key::XOnlyPublicKey;
 use bitcoin::secp256k1::Secp256k1;
-use bitcoin::{Address, KnownHrp};
+use bitcoin::{Address, KnownHrp, NetworkKind};
 
 /// What the page needs from an imported account, for one receive index.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,6 +58,9 @@ pub fn parse(input: &str, index: u32) -> Result<Account, String> {
         }
         None => (None, s),
     };
+    if let Some((_, path)) = &origin {
+        refuse_mainnet_path(path)?;
+    }
 
     // A single key: tr([origin]<xonly>).
     if key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -68,6 +71,9 @@ pub fn parse(input: &str, index: u32) -> Result<Account, String> {
     let mut parts = key.split('/');
     let xpub_str = parts.next().unwrap_or_default();
     let xpub = Xpub::from_str(xpub_str).map_err(|e| format!("Not an extended public key: {e}"))?;
+    if xpub.network == NetworkKind::Main {
+        return Err(MAINNET_KEY.into());
+    }
     let rest: Vec<&str> = parts.collect();
     // Steps after the xpub: the receive chain is 0, then the wildcard index.
     let mut steps: Vec<ChildNumber> = Vec::new();
@@ -89,6 +95,17 @@ pub fn parse(input: &str, index: u32) -> Result<Account, String> {
     let internal = XOnlyPublicKey::from(derived.public_key);
     let origin = origin.map(|(fp, path)| (fp, path.extend(&steps)));
     Ok(account(internal, origin, source))
+}
+
+const MAINNET_KEY: &str = "This is a mainnet key (xpub, or coin type 0'). BINST Next runs on testnet4, and \
+     the key would become a public testnet admin key. Export the testnet account (tpub, path 86'/1'/…) instead.";
+
+/// BIP-44 style paths put the coin type second: 0' is mainnet, 1' every testnet.
+fn refuse_mainnet_path(path: &DerivationPath) -> Result<(), String> {
+    match path.as_ref().get(1) {
+        Some(ChildNumber::Hardened { index: 0 }) => Err(MAINNET_KEY.into()),
+        _ => Ok(()),
+    }
 }
 
 fn account(internal: XOnlyPublicKey, origin: Option<(Fingerprint, DerivationPath)>, source: String) -> Account {
@@ -118,40 +135,66 @@ pub fn origin_from_string(s: &str) -> Option<(Fingerprint, DerivationPath)> {
 mod tests {
     use super::*;
 
-    // BIP-86 test vector: "abandon … about", account m/86'/0'/0'.
+    // BIP-86 test vector: "abandon … about", account m/86'/0'/0'. The tests use
+    // the same key material re-encoded as a tpub under coin type 1', so the
+    // derived keys match the published vectors.
     const XPUB: &str = "xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ";
     const KEY_0_0: &str = "cc8a4bc64d897bddc5fbc2f670f7a8ba0b386779106cf1223c6fc5d7cd6fc115";
     const KEY_0_1: &str = "83dfe85a3151d2517290da461fe2815591ef69f2b18a2ce63f01697a8b313145";
 
+    fn tpub() -> String {
+        let mut x = Xpub::from_str(XPUB).unwrap();
+        x.network = NetworkKind::Test;
+        x.to_string()
+    }
+
     #[test]
     fn bip86_vectors_through_every_form() {
+        let t = tpub();
+        assert!(t.starts_with("tpub"));
         for desc in [
-            format!("tr([73c5da0a/86'/0'/0']{XPUB}/0/*)"),
-            crate::reveal::with_checksum(&format!("tr([73c5da0a/86h/0h/0h]{XPUB}/0/*)")),
-            format!("tr([73c5da0a/86'/0'/0']{XPUB}/<0;1>/*)"),
-            format!("[73c5da0a/86'/0'/0']{XPUB}"),
+            format!("tr([73c5da0a/86'/1'/0']{t}/0/*)"),
+            crate::reveal::with_checksum(&format!("tr([73c5da0a/86h/1h/0h]{t}/0/*)")),
+            format!("tr([73c5da0a/86'/1'/0']{t}/<0;1>/*)"),
+            format!("[73c5da0a/86'/1'/0']{t}"),
         ] {
             let a = parse(&desc, 0).unwrap();
             assert_eq!(a.internal.to_string(), KEY_0_0, "{desc}");
             let (fp, path) = a.origin.clone().unwrap();
             assert_eq!(fp.to_string(), "73c5da0a");
-            assert_eq!(path.to_string(), "86'/0'/0'/0/0");
+            assert_eq!(path.to_string(), "86'/1'/0'/0/0");
             assert!(a.address.starts_with("tb1p"));
             assert_eq!(parse(&desc, 1).unwrap().internal.to_string(), KEY_0_1);
         }
     }
 
     #[test]
+    fn bitcoin_core_listdescriptors_matches_its_getnewaddress() {
+        // A testnet4 Core v30.2 wallet: `listdescriptors` and `getnewaddress "" bech32m`.
+        let desc = "tr([3403c61a/86h/1h/0h]tpubDDSRN1NgjPy6qGaFvtWdwBMeQ8Eyt2Xhf7TGad5YHpn7eKu9EVkuRwUB5q2RE4Rh7ZYqjtZn3Lt95wMSFFu73QT9GnmVShiBNW6ny5kV2yK/0/*)#3j5j2j0s";
+        assert_eq!(parse(desc, 0).unwrap().address, "tb1pqf5hqj7t4x3a9vutge9zupwkum3dr932lcgyz9zfdj77ravq3slswh5xkp");
+    }
+
+    #[test]
+    fn mainnet_keys_are_refused() {
+        let t = tpub();
+        assert!(parse(&format!("tr([73c5da0a/86'/0'/0']{XPUB}/0/*)"), 0).unwrap_err().contains("mainnet"));
+        assert!(parse(&format!("tr({XPUB}/0/*)"), 0).unwrap_err().contains("mainnet"));
+        assert!(parse(&format!("tr([73c5da0a/86'/0'/0']{t}/0/*)"), 0).unwrap_err().contains("mainnet"));
+        assert!(parse(&format!("tr([73c5da0a/86h/0h/0h/0/0]{KEY_0_0})"), 0).unwrap_err().contains("mainnet"));
+    }
+
+    #[test]
     fn single_key_from_getaddressinfo() {
-        let a = parse(&crate::reveal::with_checksum(&format!("tr([73c5da0a/86h/0h/0h/0/0]{KEY_0_0})")), 7).unwrap();
+        let a = parse(&crate::reveal::with_checksum(&format!("tr([73c5da0a/86h/1h/0h/0/0]{KEY_0_0})")), 7).unwrap();
         assert_eq!(a.internal.to_string(), KEY_0_0);
-        assert_eq!(origin_to_string(a.origin.as_ref().unwrap()), "73c5da0a/86'/0'/0'/0/0");
-        assert_eq!(origin_from_string("73c5da0a/86'/0'/0'/0/0"), a.origin);
+        assert_eq!(origin_to_string(a.origin.as_ref().unwrap()), "73c5da0a/86'/1'/0'/0/0");
+        assert_eq!(origin_from_string("73c5da0a/86'/1'/0'/0/0"), a.origin);
     }
 
     #[test]
     fn a_wrong_checksum_is_refused() {
-        let good = crate::reveal::with_checksum(&format!("tr([73c5da0a/86'/0'/0']{XPUB}/0/*)"));
+        let good = crate::reveal::with_checksum(&format!("tr([73c5da0a/86'/1'/0']{}/0/*)", tpub()));
         assert!(parse(&good, 0).is_ok());
         let typo = good.replacen("73c5da0a", "73c5da0b", 1);
         assert!(parse(&typo, 0).unwrap_err().contains("checksum"));
@@ -159,14 +202,15 @@ mod tests {
 
     #[test]
     fn non_taproot_and_trees_are_refused() {
-        assert!(parse(&format!("wpkh([73c5da0a/84'/0'/0']{XPUB}/0/*)"), 0).unwrap_err().contains("Taproot"));
+        let t = tpub();
+        assert!(parse(&format!("wpkh([73c5da0a/84'/1'/0']{t}/0/*)"), 0).unwrap_err().contains("Taproot"));
         assert!(parse(&format!("tr({KEY_0_0},pk({KEY_0_1}))"), 0).unwrap_err().contains("tree"));
         assert!(parse("tr(nonsense)", 0).is_err());
     }
 
     #[test]
     fn no_origin_still_gives_an_address() {
-        let a = parse(&format!("tr({XPUB}/0/*)"), 0).unwrap();
+        let a = parse(&format!("tr({}/0/*)", tpub()), 0).unwrap();
         assert_eq!(a.internal.to_string(), KEY_0_0);
         assert!(a.origin.is_none());
     }

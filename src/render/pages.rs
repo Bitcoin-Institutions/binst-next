@@ -38,20 +38,33 @@ fn settings(state: &AppState) -> String {
             .iter()
             .rev()
             .map(|r| {
-                let status = if r.reveal_txid.is_empty() && !r.reveal_hex.is_empty() {
+                use crate::recovery::ChainStatus;
+                let chain = state.recovery_chain.get(&r.commit_txid);
+                let status = if let Some(ChainStatus::Replaced(other)) = chain {
+                    format!(
+                        "<strong>The commit was replaced on chain</strong> (by <span class=\"mono\">{}</span>, a fee bump?), so the saved reveal no longer fits it. Import this descriptor to take the commit output's sats back.",
+                        esc(&short(other))
+                    )
+                } else if r.reveal_txid.is_empty() && !r.reveal_hex.is_empty() {
                     "<strong>Reveal signed, not broadcast.</strong> Broadcast it again once the commit is out (copy it below, then <code>sendrawtransaction</code> on your node or mempool's Broadcast page), or import the descriptor to take the commit's sats back.".to_string()
                 } else if r.reveal_txid.is_empty() {
                     "<strong>Reveal not broadcast.</strong> If the commit confirmed, import this descriptor to get its sats back.".to_string()
                 } else {
-                    format!("Revealed in <span class=\"mono\">{}</span>. Safe to forget once that is confirmed.", esc(&short(&r.reveal_txid)))
+                    format!("Revealed in <span class=\"mono\">{}</span>. This key is dropped on its own once that confirms.", esc(&short(&r.reveal_txid)))
+                };
+                let seen = match chain {
+                    Some(ChainStatus::CommitSeen { confirmed: true }) => " Commit confirmed.",
+                    Some(ChainStatus::CommitSeen { confirmed: false }) => " Commit in the mempool.",
+                    Some(ChainStatus::CommitNotSeen) => " Commit not on chain.",
+                    _ => "",
                 };
                 format!(
-                    r#"<li class="recovery"><div><strong>{}</strong> · commit <span class="mono">{}</span></div><p class="fineprint">{status}</p><div class="btn-row"><button class="btn small" data-act="copy" data-text="{}">Copy recovery descriptor</button>{}<button class="btn small" data-act="forget-recovery" data-id="{}" data-revealed="{}">Forget</button></div></li>"#,
+                    r#"<li class="recovery"><div><strong>{}</strong> · commit <span class="mono">{}</span></div><p class="fineprint">{status}{seen}</p><div class="btn-row"><button class="btn small" data-act="copy-recovery" data-id="{}" data-what="descriptor">Copy recovery descriptor</button>{}<button class="btn small" data-act="forget-recovery" data-id="{}" data-revealed="{}">Forget</button></div></li>"#,
                     esc(&r.label),
                     esc(&short(&r.commit_txid)),
-                    esc(&r.descriptor),
+                    esc(&r.commit_txid),
                     if r.reveal_txid.is_empty() && !r.reveal_hex.is_empty() {
-                        format!(r#"<button class="btn small" data-act="copy" data-text="{}">Copy signed reveal</button>"#, esc(&r.reveal_hex))
+                        format!(r#"<button class="btn small" data-act="copy-recovery" data-id="{}" data-what="reveal">Copy signed reveal</button>"#, esc(&r.commit_txid))
                     } else {
                         String::new()
                     },

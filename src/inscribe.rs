@@ -47,6 +47,9 @@ pub struct InscribeResult {
     pub reveal_utxo: Utxo,
 }
 
+/// Highest fee rate the page will sign for, whatever a server suggests.
+pub const MAX_FEE_RATE: u64 = 50;
+
 /// Full serverless inscription pipeline.
 ///
 /// - `entity`: the BINST entity to inscribe.
@@ -61,6 +64,9 @@ pub async fn inscribe_serverless(
     parent_utxo: Option<Utxo>,
 ) -> Result<InscribeResult, String> {
     let fee_rate = if fee_rate == 0 { 10 } else { fee_rate };
+    if fee_rate > MAX_FEE_RATE {
+        return Err(format!("{fee_rate} sat/vB is above this page's cap of {MAX_FEE_RATE} sat/vB"));
+    }
 
     require_parent_utxo(parent_inscription_id, parent_utxo.as_ref())?;
 
@@ -94,12 +100,21 @@ pub async fn inscribe_serverless(
         ));
     }
 
-    // Inscription carriers (≤ 546 sats) are never spent as commit inputs; the
-    // parent UTXO is passed separately and explicitly.
-    let funding_utxos: Vec<_> = utxos
-        .into_iter()
-        .filter(|u| u.amount.to_sat() > 546)
-        .collect();
+    // Never fund the commit with an inscription or rune carrier: the parent's
+    // own outpoint is always excluded (ord's default postage is 10k sats, so
+    // size alone does not tell), and with the user's ord set, every output ord
+    // reports as carrying inscriptions or runes.
+    let mut funding_utxos =
+        funding_candidates(utxos, parent_utxo.as_ref().map(|u| &u.outpoint));
+    if crate::settings::ord_base().is_some() {
+        let mut plain = Vec::with_capacity(funding_utxos.len());
+        for u in funding_utxos {
+            if !crate::indexer::ord_output_carries_assets_at(&u.outpoint.to_string()).await? {
+                plain.push(u);
+            }
+        }
+        funding_utxos = plain;
+    }
     if funding_utxos.is_empty() {
         return Err(format!(
             "No spendable (non-inscription) UTXOs found for {address_str}. \
@@ -108,7 +123,9 @@ pub async fn inscribe_serverless(
     }
 
     // ── 3. One-time reveal key, then the plan ─────────────────────
-    let reveal_secret = fresh_secret()?;
+    // Erased when this function returns, on every path.
+    let reveal_secret = ErasedOnDrop(fresh_secret()?);
+    let reveal_secret = &reveal_secret.0;
     let reveal_key = reveal_secret
         .x_only_public_key(&bitcoin::secp256k1::Secp256k1::new())
         .0;
@@ -132,7 +149,10 @@ pub async fn inscribe_serverless(
         commit_txid: commit_txid_planned.clone(),
         reveal_txid: String::new(),
         reveal_hex: String::new(),
-        descriptor: reveal::recovery_descriptor(&plan, &reveal_secret),
+        descriptor: reveal::recovery_descriptor(&plan, reveal_secret),
+        commit_address: Address::from_script(&plan.commit_tx.output[0].script_pubkey, network)
+            .map(|a| a.to_string())
+            .unwrap_or_default(),
         label: label.clone(),
         created_ms: js_sys::Date::now() as u64,
     });
@@ -162,7 +182,7 @@ pub async fn inscribe_serverless(
     let commit_hex = tx_hex(&reveal::extract(&signed_commit).map_err(give_up)?);
 
     let mut reveal_psbt = reveal::reveal_psbt(&plan, &wallet).map_err(give_up)?;
-    reveal::sign_reveal_input(&mut reveal_psbt, &plan, &reveal_secret).map_err(give_up)?;
+    reveal::sign_reveal_input(&mut reveal_psbt, &plan, reveal_secret).map_err(give_up)?;
     if !reveal::unsigned_inputs(&reveal_psbt).is_empty() {
         reveal_psbt = sign_with_wallet(&reveal_psbt, &address_str, "reveal", &label).await.map_err(give_up)?;
     }
@@ -172,11 +192,14 @@ pub async fn inscribe_serverless(
     // ── 5. Broadcast ──────────────────────────────────────────────
     // A failed broadcast call does not prove the commit was not relayed, so
     // the key is kept from here on.
-    let commit_txid = broadcast_tx(&commit_hex).await?;
+    // A signer outside the page (Sparrow, Core) may already have broadcast the
+    // commit; then the chain API refuses it as known, and the reveal still goes.
+    let commit_txid = broadcast_or_known(&commit_hex, &commit_txid_planned).await?;
     web_sys::console::log_1(&JsValue::from_str(&format!(
         "[BINST] Commit tx broadcast: {commit_txid}"
     )));
-    let reveal_txid = broadcast_tx(&reveal_hex).await.map_err(|why| {
+    let reveal_txid_planned = plan.reveal_tx.compute_txid().to_string();
+    let reveal_txid = broadcast_or_known(&reveal_hex, &reveal_txid_planned).await.map_err(|why| {
         format!("{why}. The commit is out; the signed reveal is saved under Settings to broadcast again.")
     })?;
     web_sys::console::log_1(&JsValue::from_str(&format!(
@@ -205,6 +228,46 @@ pub async fn inscribe_serverless(
     })
 }
 
+/// Wallet UTXOs that may fund a commit: above dust, and never the parent
+/// inscription's outpoint.
+pub(crate) fn funding_candidates(utxos: Vec<Utxo>, parent: Option<&OutPoint>) -> Vec<Utxo> {
+    utxos
+        .into_iter()
+        .filter(|u| u.amount.to_sat() > 546 && Some(&u.outpoint) != parent)
+        .collect()
+}
+
+/// Broadcast `raw_hex`; if the chain API refuses it, accept it anyway when the
+/// API already knows `txid` (in the mempool or a block).
+async fn broadcast_or_known(raw_hex: &str, txid: &str) -> Result<String, String> {
+    match broadcast_tx(raw_hex).await {
+        Ok(sent) => Ok(sent),
+        Err(why) => {
+            let url = format!("{}/tx/{txid}/status", crate::settings::esplora_base());
+            match fetch_text(&url).await {
+                Ok(body) if status_says_known(&body) => Ok(txid.to_string()),
+                _ => Err(why),
+            }
+        }
+    }
+}
+
+/// Esplora's `/tx/{txid}/status` answers `{"confirmed": …}` for a known
+/// transaction and plain text ("Transaction not found") otherwise.
+pub(crate) fn status_says_known(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body)
+        .map(|v| v.get("confirmed").and_then(|c| c.as_bool()).is_some())
+        .unwrap_or(false)
+}
+
+/// Esplora's `/tx/{txid}/outspend/{vout}` answers `{"spent": bool, …}`.
+pub(crate) fn outspend_says_spent(body: &str) -> Result<bool, String> {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("spent").and_then(|s| s.as_bool()))
+        .ok_or_else(|| format!("Unexpected outspend answer: {}", body.chars().take(80).collect::<String>()))
+}
+
 fn entity_label(entity: &BinstEntity) -> String {
     match entity {
         BinstEntity::Institution(b) => format!("Institution \"{}\"", b.name),
@@ -215,6 +278,16 @@ fn entity_label(entity: &BinstEntity) -> String {
 
 fn tx_hex(tx: &bitcoin::Transaction) -> String {
     hex_encode(&bitcoin::consensus::encode::serialize(tx))
+}
+
+/// Holds the one-time reveal key and wipes it when dropped (best effort: the
+/// saved recovery descriptor still carries the tweaked key by design).
+struct ErasedOnDrop(SecretKey);
+
+impl Drop for ErasedOnDrop {
+    fn drop(&mut self) {
+        self.0.non_secure_erase();
+    }
 }
 
 /// 32 random bytes from Web Crypto as a secret key.
@@ -658,6 +731,16 @@ pub async fn fetch_inscription_sat_utxo(inscription_id: &str) -> Result<Utxo, St
                 "[BINST] indexer sat lookup failed ({e}), falling back to vout 0 for {short}"
             )));
             let txid = inscription_id.split('i').next().unwrap_or(inscription_id);
+            // Vout 0 is only right while the sat has never moved: refuse it
+            // once spent, rather than building a reveal the network rejects.
+            let url = format!("{}/tx/{txid}/outspend/0", crate::settings::esplora_base());
+            let body = fetch_text(&url).await.map_err(|why| format!("The indexer is unavailable ({e}) and the chain API did not answer ({why})"))?;
+            if outspend_says_spent(&body)? {
+                return Err(format!(
+                    "The indexer is unavailable ({e}), and {short}…'s reveal output 0 is already spent, \
+                     so its current location is unknown. Try again when the indexer answers."
+                ));
+            }
             return fetch_tx_output(txid, 0).await;
         }
     };
@@ -741,6 +824,7 @@ fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::str::FromStr;
 
     #[test]
     fn parent_id_without_parent_utxo_is_refused() {
@@ -753,6 +837,42 @@ mod tests {
             script_pubkey: bitcoin::ScriptBuf::new(),
         };
         assert!(require_parent_utxo(Some(pid), Some(&parent)).is_ok());
+    }
+
+    fn utxo(txid_byte: u8, vout: u32, sats: u64) -> Utxo {
+        Utxo {
+            outpoint: OutPoint::new(Txid::from_str(&format!("{txid_byte:02x}").repeat(32)).unwrap(), vout),
+            amount: Amount::from_sat(sats),
+            script_pubkey: bitcoin::ScriptBuf::new(),
+        }
+    }
+
+    #[test]
+    fn funding_never_spends_the_parent_even_at_ord_postage() {
+        // ord's default postage is 10k sats: the parent looks like plain funds.
+        let parent = utxo(0xaa, 0, 10_000);
+        let plain = utxo(0xbb, 1, 50_000);
+        let dust = utxo(0xcc, 0, 546);
+        let got = funding_candidates(vec![parent.clone(), plain.clone(), dust], Some(&parent.outpoint));
+        assert_eq!(got, vec![plain.clone()]);
+        // Without a parent, only dust is dropped.
+        assert_eq!(funding_candidates(vec![parent.clone(), plain.clone()], None).len(), 2);
+    }
+
+    #[test]
+    fn known_commit_is_recognised_from_esplora_status() {
+        assert!(status_says_known(r#"{"confirmed":false}"#));
+        assert!(status_says_known(r#"{"confirmed":true,"block_height":164000,"block_hash":"00"}"#));
+        assert!(!status_says_known("Transaction not found"));
+        assert!(!status_says_known(""));
+        assert!(!status_says_known(r#"{"error":"x"}"#));
+    }
+
+    #[test]
+    fn outspend_is_read_strictly() {
+        assert!(outspend_says_spent(r#"{"spent":true,"txid":"00","vin":0}"#).unwrap());
+        assert!(!outspend_says_spent(r#"{"spent":false}"#).unwrap());
+        assert!(outspend_says_spent("Invalid hex string").is_err());
     }
 
     #[test]

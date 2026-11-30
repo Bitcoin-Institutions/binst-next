@@ -84,6 +84,11 @@ fn run(effect: Effect) {
         Effect::StartCamera => crate::handoff::start_camera(),
         Effect::StopCamera => crate::handoff::stop_camera(),
         Effect::SaveSettings => crate::settings::save(),
+        Effect::CheckRecovery => spawn(crate::recovery::check_all()),
+        Effect::CheckSettings(settings) => spawn(async move {
+            let checked = crate::settings::verify(&settings).await;
+            dispatch(Msg::SettingsChecked(settings, checked));
+        }),
         Effect::ForgetRecovery(commit_txid) => {
             crate::recovery::forget(&commit_txid);
             crate::render::render();

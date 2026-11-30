@@ -313,6 +313,10 @@ fn check_witness_sighash(input: usize, witness: &Witness) -> Result<(), String> 
     let Some(sig) = witness.nth(0) else { return Ok(()) };
     match sig.len() {
         64 => Ok(()),
+        // BIP-341: a 65-byte signature must not carry 0x00; consensus rejects it.
+        65 if sig[64] == 0x00 => Err(format!(
+            "Input {input} has a 65-byte signature with sighash type 0x00, which the network rejects. Sign again."
+        )),
         65 => check_sighash(
             input,
             TapSighashType::from_consensus_u8(sig[64]).map_err(|_| format!("Input {input} has an unknown sighash type"))?,
@@ -517,6 +521,28 @@ mod tests {
         assert_eq!(reveal.inputs[0].tap_internal_key, Some(wallet.internal));
         assert!(reveal.inputs[1].tap_key_origins.is_empty(), "no fake origin on the script-path input");
         assert_eq!(reveal.inputs[1].tap_merkle_root, plan.taproot_spend_info.merkle_root());
+    }
+
+    #[test]
+    fn a_65_byte_signature_with_type_zero_is_handled() {
+        let mut sig = vec![7u8; 64];
+        // In a witness (raw transaction or finalized input) it is refused.
+        sig.push(0x00);
+        let err = check_witness_sighash(0, &Witness::from_slice(&[sig.clone()])).unwrap_err();
+        assert!(err.contains("0x00"));
+        sig[64] = 0x01;
+        assert!(check_witness_sighash(0, &Witness::from_slice(&[sig.clone()])).is_ok());
+        assert!(check_witness_sighash(0, &Witness::from_slice(&[vec![7u8; 64]])).is_ok());
+        // In a PSBT field, rust-bitcoin 0.32 reads it as DEFAULT and writes it
+        // back as 64 bytes, so the witness the page finalizes is valid.
+        let secp = Secp256k1::new();
+        let msg = bitcoin::secp256k1::Message::from_digest([3u8; 32]);
+        let good = secp.sign_schnorr_no_aux_rand(&msg, &Keypair::from_secret_key(&secp, &secret(9)));
+        let mut bytes = good.as_ref().to_vec();
+        bytes.push(0x00);
+        let parsed = bitcoin::taproot::Signature::from_slice(&bytes).unwrap();
+        assert_eq!(parsed.sighash_type, TapSighashType::Default);
+        assert_eq!(parsed.to_vec().len(), 64);
     }
 
     #[test]

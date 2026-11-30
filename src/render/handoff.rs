@@ -70,7 +70,7 @@ pub fn dialog(h: &Handoff) -> String {
 <div class="btn-row"><button class="btn primary" data-act="handoff-paste">Use the pasted PSBT</button><label class="btn">Load a .psbt file<input type="file" id="handoff-file" data-change="handoff-file" accept=".psbt,.txt,.txn,application/octet-stream" hidden></label></div>
 {camera}
 {error}
-<p class="fineprint">The page checks that what comes back is the very transaction it sent; a changed input, output or amount is refused. Nothing is broadcast until both sides are signed.</p>
+<p class="fineprint">The page checks that what comes back is the very transaction it sent; a changed input, output or amount is refused. Nothing is broadcast until both sides are signed. <strong>Don't fee-bump (RBF) the commit in your wallet:</strong> a replaced commit voids the reveal signed against it. If it is slow, bump it with CPFP from its change output instead.</p>
 </section>
 </div>
 <footer class="modal-foot"><button class="btn" data-act="handoff-cancel">Cancel</button></footer></div>"#,

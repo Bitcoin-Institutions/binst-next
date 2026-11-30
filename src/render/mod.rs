@@ -160,6 +160,15 @@ fn message_for(document: &Document, el: &Element) -> Option<Msg> {
         "view-list" => Msg::ListView(true),
         "zoom" => Msg::Zoom(attr(el, "data-delta").parse().ok()?),
         "dismiss-toast" => Msg::DismissToast(id.parse().ok()?),
+        "copy-recovery" => {
+            // Read from storage on click: the key never sits in the DOM.
+            let record = crate::recovery::list().into_iter().find(|r| r.commit_txid == id)?;
+            let text = if attr(el, "data-what") == "reveal" { record.reveal_hex } else { record.descriptor };
+            if let Some(window) = web_sys::window() {
+                let _ = window.navigator().clipboard().write_text(&text);
+            }
+            Msg::Toast(ToastKind::Info, "Copied to the clipboard.".to_string())
+        }
         "copy" => {
             let text = attr(el, "data-text");
             // A link to this app is copied as a full URL.
