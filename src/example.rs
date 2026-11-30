@@ -22,7 +22,6 @@ const SOURCE: &str = include_str!("../examples/example-institution/example.json"
 
 /// Placeholders as they appear in the drafts.
 const INSTITUTION_ID: &str = "{{institution_id}}";
-const ISSUER: &str = "{{issuer_nostr_pubkey}}";
 
 #[derive(Deserialize)]
 struct Example {
@@ -35,6 +34,8 @@ struct Example {
 #[derive(Deserialize)]
 struct Institution {
     name: String,
+    /// The Nostr key the holder binds; it defines roles and awards badges.
+    issuer: String,
     slug: String,
     description: String,
     website: String,
@@ -181,31 +182,37 @@ fn event(signer: &str, when: &str, purpose: &str, t: Template) -> Value {
 
 /// Unsigned Nostr drafts: setup events, then one entry per step event.
 fn nostr_drafts(ex: &Example) -> Value {
+    let issuer = ex.institution.issuer.as_str();
+    let holders = |slug: &str| ex.roles.iter().find(|r| r.slug == slug).map(|r| r.holders.clone()).unwrap_or_default();
+    let first = |slug: &str| holders(slug).first().cloned().unwrap_or_default();
+    let treasurer = first("example-treasurer");
+    let member = first("example-member");
+    let board = holders("example-board-member");
     let mut setup = vec![event(
-        ISSUER,
+        issuer,
         "after the institution confirms; the holder signs the BIP-322 binding first",
         "binding announcement (kind 30078)",
         nostr::announcement_template(INSTITUTION_ID, &ex.institution.name, "{{holder_address}}", "{{bip322_binding_signature}}", 0),
     )];
     for role in &ex.roles {
-        setup.push(event(ISSUER, "setup", &format!("role definition {}", role.slug), nostr::role_template(INSTITUTION_ID, &role.slug, &role.name, &role.description, 0)));
+        setup.push(event(issuer, "setup", &format!("role definition {}", role.slug), nostr::role_template(INSTITUTION_ID, &role.slug, &role.name, &role.description, 0)));
     }
     for role in &ex.roles {
         for holder in &role.holders {
-            setup.push(event(ISSUER, "setup", &format!("award {} to {holder}", role.slug), nostr::award_template(INSTITUTION_ID, ISSUER, &role.slug, holder, 0)));
+            setup.push(event(issuer, "setup", &format!("award {} to {holder}", role.slug), nostr::award_template(INSTITUTION_ID, issuer, &role.slug, holder, 0)));
         }
     }
     setup.push(json!({
-        "signer": "{{treasurer_npub_hex}}", "when": "setup, before any nutzap", "purpose": "NIP-61 nutzap info (kind 10019)",
+        "signer": treasurer, "when": "setup, before any nutzap", "purpose": "NIP-61 nutzap info (kind 10019)",
         "kind": 10019, "tags": [["mint", "https://testnut.cashu.space", "sat"], ["pubkey", "{{treasurer_p2pk_pubkey}}"], ["relay", "{{relay_url}}"]], "content": ""
     }));
-    setup.push(event(ISSUER, "setup", "revocation list, empty (kind 30078)", nostr::revocations_template(INSTITUTION_ID, &[], 0)));
+    setup.push(event(issuer, "setup", "revocation list, empty (kind 30078)", nostr::revocations_template(INSTITUTION_ID, &[], 0)));
 
     let mut per_step = Vec::new();
     for process in &ex.processes {
         let inst = instance_ph(&process.name, 1);
         for (i, s) in process.steps.iter().enumerate() {
-            let signer = format!("{{{{{}_npub_hex}}}}", s.role.trim_start_matches("example-").replace('-', "_"));
+            let signer = first(&s.role);
             let tag = step_tag(&inst, i);
             let mut add = |signer: &str, purpose: &str, kind: u32, mut tags: Vec<Vec<String>>, content: &str| {
                 tags.push(tag.clone());
@@ -215,7 +222,7 @@ fn nostr_drafts(ex: &Example) -> Value {
             match s.step.as_str() {
                 "nostr.zap@1" => {
                     add(&signer, "zap request (kind 9734), sent to the LNURL server, not to relays", 9734,
-                        vec![vec!["p".into(), "{{treasurer_npub_hex}}".into()], vec!["amount".into(), s.params["amount_msat"].to_string()],
+                        vec![vec!["p".into(), treasurer.clone()], vec!["amount".into(), s.params["amount_msat"].to_string()],
                              vec!["relays".into(), "{{relay_url}}".into()], vec!["binst_ref".into(), format!("{{{{binst_ref:{}:{i}}}}}", process.name)]], "");
                     add("{{lnurl_nostr_pubkey}}", "zap receipt (kind 9735), published by the LNURL server", 9735,
                         vec![vec!["bolt11".into(), "{{zap_bolt11}}".into()], vec!["description".into(), "{{zap_request_json}}".into()]], "");
@@ -224,15 +231,15 @@ fn nostr_drafts(ex: &Example) -> Value {
                     vec![vec!["L".into(), "binst".into()], vec!["l".into(), s.params["label"].as_str().unwrap_or_default().into(), "binst".into()]], ""),
                 "nostr.badge-award@1" => {
                     let role = s.params["role"].as_str().unwrap_or_default();
-                    let t = nostr::award_template(INSTITUTION_ID, ISSUER, role, "{{member_npub_hex}}", 0);
-                    add(ISSUER, &format!("badge award {role} (kind 8), from the institution's bound key"), 8, t.tags, "");
+                    let t = nostr::award_template(INSTITUTION_ID, issuer, role, &member, 0);
+                    add(issuer, &format!("badge award {role} (kind 8), from the institution's bound key"), 8, t.tags, "");
                 }
                 "nostr.nutzap@1" => add(&signer, "nutzap (kind 9321) with DLEQ-carrying proofs", 9321,
-                    vec![vec!["proof".into(), "{{cashu_proof_json}}".into()], vec!["u".into(), "https://testnut.cashu.space".into()], vec!["p".into(), "{{treasurer_npub_hex}}".into()]], ""),
+                    vec![vec!["proof".into(), "{{cashu_proof_json}}".into()], vec!["u".into(), "https://testnut.cashu.space".into()], vec!["p".into(), treasurer.clone()]], ""),
                 "nostr.event-sign@1" => add(&signer, "signed note (kind 1)", 1, vec![], "{{text}}"),
                 "nostr.threshold-sign@1" => {
                     for n in 1..=2 {
-                        add(&format!("{{{{board{n}_npub_hex}}}}"), "approval (kind 7) of the previous step's event", 7,
+                        add(&board[n - 1], "approval (kind 7) of the previous step's event", 7,
                             vec![vec!["e".into(), format!("{{{{event_id:{}:{}}}}}", process.name, i.saturating_sub(1))]], "+");
                     }
                 }

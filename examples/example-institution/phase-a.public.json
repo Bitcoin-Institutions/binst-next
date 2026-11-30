@@ -1,0 +1,34 @@
+{
+  "network": "testnet only",
+  "nostr_treasurer": {
+    "pubkey_hex": "a6d2f3404620793c9180533eedce4d77d4026cd08c3640dcf23ab124d49fc961",
+    "npub": "npub15mf0xszxypuneyvq2vlwmnjdwl2qymxs3smyph8j82cjf4yle9ssh8v5ft"
+  },
+  "nostr_board1": {
+    "pubkey_hex": "fc292049de470e6060bea074a7015f435ecaa5134767f709f526b6c5234decfc",
+    "npub": "npub1ls5jqjw7gu8xqc975p62wq2lgd0v4fgnganlwz04y6mv2g6dan7qqjkmq2"
+  },
+  "nostr_board2": {
+    "pubkey_hex": "3d36bf1e9a4c7f9bd19f2642c24e278a273a2f6de00708aeacc5f9ff74ea0d1f",
+    "npub": "npub185mt7856f3leh5vlyepvyn383gnn5tmduqrs3t4vchul7a82p50sxyzplq"
+  },
+  "nostr_board3": {
+    "pubkey_hex": "3a0d8169cc09c3040b1dafe7e4627255560a04d63f4d96550a5b0e7373396ed7",
+    "npub": "npub18gxcz6wvp8psgzca4ln7gcnj24tq5pxk8axev4g2tv88xueedmtsm2qmgy"
+  },
+  "nostr_member": {
+    "pubkey_hex": "7520d8407ff8e0a004ee78631ad8009a443ec50cff21b685c450447cf9ddf108",
+    "npub": "npub1w5sdssrllrs2qp8w0p334kqqnfzra3gvlusmdpwy2pz8e7wa7yyquw4uzc"
+  },
+  "nostr_issuer": {
+    "pubkey_hex": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
+    "npub": "npub13h6zgzjgk4uaa3ntw8xesc00vnphe3x3gesjxrnm63sj5svmh9tq2myfwj"
+  },
+  "cashu_treasurer_p2pk": {
+    "pubkey": "02ea80187aa81984213d6a1cbd579a8b3c8fc6bec80a72eb10bd424cd8f662c0d2"
+  },
+  "cashu_treasurer_refund": {
+    "pubkey": "020c71f845eb9cb8b941eb02554468e57021021f7289af19875caa8c110e4c9414"
+  },
+  "grant_hash": "1da44fe35906b9e12014f1e2bfb7c2164c7d1cc87a3b0f47bc4b00e2dd5dccaf"
+}

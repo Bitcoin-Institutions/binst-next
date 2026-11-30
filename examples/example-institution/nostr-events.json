@@ -5,7 +5,7 @@
       "content": "",
       "kind": 30078,
       "purpose": "binding announcement (kind 30078)",
-      "signer": "{{issuer_nostr_pubkey}}",
+      "signer": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
       "tags": [
         [
           "d",
@@ -32,7 +32,7 @@
       "content": "",
       "kind": 30009,
       "purpose": "role definition example-treasurer",
-      "signer": "{{issuer_nostr_pubkey}}",
+      "signer": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
       "tags": [
         [
           "d",
@@ -53,7 +53,7 @@
       "content": "",
       "kind": 30009,
       "purpose": "role definition example-board-member",
-      "signer": "{{issuer_nostr_pubkey}}",
+      "signer": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
       "tags": [
         [
           "d",
@@ -74,7 +74,7 @@
       "content": "",
       "kind": 30009,
       "purpose": "role definition example-member",
-      "signer": "{{issuer_nostr_pubkey}}",
+      "signer": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
       "tags": [
         [
           "d",
@@ -94,16 +94,16 @@
     {
       "content": "",
       "kind": 8,
-      "purpose": "award example-treasurer to {{treasurer_npub_hex}}",
-      "signer": "{{issuer_nostr_pubkey}}",
+      "purpose": "award example-treasurer to a6d2f3404620793c9180533eedce4d77d4026cd08c3640dcf23ab124d49fc961",
+      "signer": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
       "tags": [
         [
           "a",
-          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-treasurer"
+          "30009:8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956:binst:{{institution_id}}:role:example-treasurer"
         ],
         [
           "p",
-          "{{treasurer_npub_hex}}"
+          "a6d2f3404620793c9180533eedce4d77d4026cd08c3640dcf23ab124d49fc961"
         ]
       ],
       "when": "setup"
@@ -111,16 +111,16 @@
     {
       "content": "",
       "kind": 8,
-      "purpose": "award example-board-member to {{board1_npub_hex}}",
-      "signer": "{{issuer_nostr_pubkey}}",
+      "purpose": "award example-board-member to fc292049de470e6060bea074a7015f435ecaa5134767f709f526b6c5234decfc",
+      "signer": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
       "tags": [
         [
           "a",
-          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-board-member"
+          "30009:8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956:binst:{{institution_id}}:role:example-board-member"
         ],
         [
           "p",
-          "{{board1_npub_hex}}"
+          "fc292049de470e6060bea074a7015f435ecaa5134767f709f526b6c5234decfc"
         ]
       ],
       "when": "setup"
@@ -128,16 +128,16 @@
     {
       "content": "",
       "kind": 8,
-      "purpose": "award example-board-member to {{board2_npub_hex}}",
-      "signer": "{{issuer_nostr_pubkey}}",
+      "purpose": "award example-board-member to 3d36bf1e9a4c7f9bd19f2642c24e278a273a2f6de00708aeacc5f9ff74ea0d1f",
+      "signer": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
       "tags": [
         [
           "a",
-          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-board-member"
+          "30009:8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956:binst:{{institution_id}}:role:example-board-member"
         ],
         [
           "p",
-          "{{board2_npub_hex}}"
+          "3d36bf1e9a4c7f9bd19f2642c24e278a273a2f6de00708aeacc5f9ff74ea0d1f"
         ]
       ],
       "when": "setup"
@@ -145,16 +145,16 @@
     {
       "content": "",
       "kind": 8,
-      "purpose": "award example-board-member to {{board3_npub_hex}}",
-      "signer": "{{issuer_nostr_pubkey}}",
+      "purpose": "award example-board-member to 3a0d8169cc09c3040b1dafe7e4627255560a04d63f4d96550a5b0e7373396ed7",
+      "signer": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
       "tags": [
         [
           "a",
-          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-board-member"
+          "30009:8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956:binst:{{institution_id}}:role:example-board-member"
         ],
         [
           "p",
-          "{{board3_npub_hex}}"
+          "3a0d8169cc09c3040b1dafe7e4627255560a04d63f4d96550a5b0e7373396ed7"
         ]
       ],
       "when": "setup"
@@ -162,16 +162,16 @@
     {
       "content": "",
       "kind": 8,
-      "purpose": "award example-member to {{member_npub_hex}}",
-      "signer": "{{issuer_nostr_pubkey}}",
+      "purpose": "award example-member to 7520d8407ff8e0a004ee78631ad8009a443ec50cff21b685c450447cf9ddf108",
+      "signer": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
       "tags": [
         [
           "a",
-          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-member"
+          "30009:8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956:binst:{{institution_id}}:role:example-member"
         ],
         [
           "p",
-          "{{member_npub_hex}}"
+          "7520d8407ff8e0a004ee78631ad8009a443ec50cff21b685c450447cf9ddf108"
         ]
       ],
       "when": "setup"
@@ -180,7 +180,7 @@
       "content": "",
       "kind": 10019,
       "purpose": "NIP-61 nutzap info (kind 10019)",
-      "signer": "{{treasurer_npub_hex}}",
+      "signer": "a6d2f3404620793c9180533eedce4d77d4026cd08c3640dcf23ab124d49fc961",
       "tags": [
         [
           "mint",
@@ -202,7 +202,7 @@
       "content": "",
       "kind": 30078,
       "purpose": "revocation list, empty (kind 30078)",
-      "signer": "{{issuer_nostr_pubkey}}",
+      "signer": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
       "tags": [
         [
           "d",
@@ -218,13 +218,13 @@
       "kind": 9734,
       "process": "example-membership-dues",
       "purpose": "zap request (kind 9734), sent to the LNURL server, not to relays",
-      "signer": "{{member_npub_hex}}",
+      "signer": "7520d8407ff8e0a004ee78631ad8009a443ec50cff21b685c450447cf9ddf108",
       "step": 0,
       "step_name": "example-dues-zap",
       "tags": [
         [
           "p",
-          "{{treasurer_npub_hex}}"
+          "a6d2f3404620793c9180533eedce4d77d4026cd08c3640dcf23ab124d49fc961"
         ],
         [
           "amount",
@@ -276,7 +276,7 @@
       "kind": 1985,
       "process": "example-membership-dues",
       "purpose": "NIP-32 label (kind 1985)",
-      "signer": "{{treasurer_npub_hex}}",
+      "signer": "a6d2f3404620793c9180533eedce4d77d4026cd08c3640dcf23ab124d49fc961",
       "step": 1,
       "step_name": "example-dues-receipt",
       "tags": [
@@ -302,17 +302,17 @@
       "kind": 8,
       "process": "example-membership-dues",
       "purpose": "badge award example-member (kind 8), from the institution's bound key",
-      "signer": "{{issuer_nostr_pubkey}}",
+      "signer": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
       "step": 2,
       "step_name": "example-member-badge",
       "tags": [
         [
           "a",
-          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-member"
+          "30009:8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956:binst:{{institution_id}}:role:example-member"
         ],
         [
           "p",
-          "{{member_npub_hex}}"
+          "7520d8407ff8e0a004ee78631ad8009a443ec50cff21b685c450447cf9ddf108"
         ],
         [
           "binst",
@@ -327,7 +327,7 @@
       "kind": 9321,
       "process": "example-membership-dues-ecash",
       "purpose": "nutzap (kind 9321) with DLEQ-carrying proofs",
-      "signer": "{{member_npub_hex}}",
+      "signer": "7520d8407ff8e0a004ee78631ad8009a443ec50cff21b685c450447cf9ddf108",
       "step": 0,
       "step_name": "example-dues-nutzap",
       "tags": [
@@ -341,7 +341,7 @@
         ],
         [
           "p",
-          "{{treasurer_npub_hex}}"
+          "a6d2f3404620793c9180533eedce4d77d4026cd08c3640dcf23ab124d49fc961"
         ],
         [
           "binst",
@@ -356,7 +356,7 @@
       "kind": 1985,
       "process": "example-membership-dues-ecash",
       "purpose": "NIP-32 label (kind 1985)",
-      "signer": "{{treasurer_npub_hex}}",
+      "signer": "a6d2f3404620793c9180533eedce4d77d4026cd08c3640dcf23ab124d49fc961",
       "step": 2,
       "step_name": "example-dues-ecash-receipt",
       "tags": [
@@ -382,7 +382,7 @@
       "kind": 1,
       "process": "example-board-approval",
       "purpose": "signed note (kind 1)",
-      "signer": "{{board_member_npub_hex}}",
+      "signer": "fc292049de470e6060bea074a7015f435ecaa5134767f709f526b6c5234decfc",
       "step": 0,
       "step_name": "example-board-proposal",
       "tags": [
@@ -399,7 +399,7 @@
       "kind": 7,
       "process": "example-board-approval",
       "purpose": "approval (kind 7) of the previous step's event",
-      "signer": "{{board1_npub_hex}}",
+      "signer": "fc292049de470e6060bea074a7015f435ecaa5134767f709f526b6c5234decfc",
       "step": 1,
       "step_name": "example-board-vote",
       "tags": [
@@ -420,7 +420,7 @@
       "kind": 7,
       "process": "example-board-approval",
       "purpose": "approval (kind 7) of the previous step's event",
-      "signer": "{{board2_npub_hex}}",
+      "signer": "3d36bf1e9a4c7f9bd19f2642c24e278a273a2f6de00708aeacc5f9ff74ea0d1f",
       "step": 1,
       "step_name": "example-board-vote",
       "tags": [
@@ -441,17 +441,17 @@
       "kind": 8,
       "process": "example-member-onboarding",
       "purpose": "badge award example-member (kind 8), from the institution's bound key",
-      "signer": "{{issuer_nostr_pubkey}}",
+      "signer": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
       "step": 3,
       "step_name": "example-onboarding-badge",
       "tags": [
         [
           "a",
-          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-member"
+          "30009:8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956:binst:{{institution_id}}:role:example-member"
         ],
         [
           "p",
-          "{{member_npub_hex}}"
+          "7520d8407ff8e0a004ee78631ad8009a443ec50cff21b685c450447cf9ddf108"
         ],
         [
           "binst",
@@ -466,7 +466,7 @@
       "kind": 1,
       "process": "example-grant-escrow",
       "purpose": "signed note (kind 1)",
-      "signer": "{{member_npub_hex}}",
+      "signer": "7520d8407ff8e0a004ee78631ad8009a443ec50cff21b685c450447cf9ddf108",
       "step": 2,
       "step_name": "example-grant-deliverable",
       "tags": [
@@ -483,7 +483,7 @@
       "kind": 7,
       "process": "example-grant-escrow",
       "purpose": "approval (kind 7) of the previous step's event",
-      "signer": "{{board1_npub_hex}}",
+      "signer": "fc292049de470e6060bea074a7015f435ecaa5134767f709f526b6c5234decfc",
       "step": 3,
       "step_name": "example-grant-review",
       "tags": [
@@ -504,7 +504,7 @@
       "kind": 7,
       "process": "example-grant-escrow",
       "purpose": "approval (kind 7) of the previous step's event",
-      "signer": "{{board2_npub_hex}}",
+      "signer": "3d36bf1e9a4c7f9bd19f2642c24e278a273a2f6de00708aeacc5f9ff74ea0d1f",
       "step": 3,
       "step_name": "example-grant-review",
       "tags": [

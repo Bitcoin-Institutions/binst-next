@@ -3,13 +3,14 @@
   "institution": {
     "name": "Example Institution",
     "slug": "example-institution",
+    "issuer": "8df4240a48b579dec66b71cd9861ef64c37cc4d14661230e7bd4612a419bb956",
     "description": "Sample institution exercising the BINST step catalog. Testnet only.",
     "website": ""
   },
   "roles": [
-    { "slug": "example-treasurer", "name": "Example treasurer", "description": "Receives dues, funds grants, holds the treasury reserve.", "holders": ["{{treasurer_npub_hex}}"] },
-    { "slug": "example-board-member", "name": "Example board member", "description": "One of three keys on the 2-of-3 board (UniSat, Sparrow, hardware).", "holders": ["{{board1_npub_hex}}", "{{board2_npub_hex}}", "{{board3_npub_hex}}"] },
-    { "slug": "example-member", "name": "Example member", "description": "Pays dues, onboards, delivers grant work.", "holders": ["{{member_npub_hex}}"] }
+    { "slug": "example-treasurer", "name": "Example treasurer", "description": "Receives dues, funds grants, holds the treasury reserve.", "holders": ["a6d2f3404620793c9180533eedce4d77d4026cd08c3640dcf23ab124d49fc961"] },
+    { "slug": "example-board-member", "name": "Example board member", "description": "One of three keys on the 2-of-3 board (UniSat, Sparrow, hardware).", "holders": ["fc292049de470e6060bea074a7015f435ecaa5134767f709f526b6c5234decfc", "3d36bf1e9a4c7f9bd19f2642c24e278a273a2f6de00708aeacc5f9ff74ea0d1f", "3a0d8169cc09c3040b1dafe7e4627255560a04d63f4d96550a5b0e7373396ed7"] },
+    { "slug": "example-member", "name": "Example member", "description": "Pays dues, onboards, delivers grant work.", "holders": ["7520d8407ff8e0a004ee78631ad8009a443ec50cff21b685c450447cf9ddf108"] }
   ],
   "processes": [
     {
@@ -67,15 +68,15 @@
       "description": "A grant locked twice under the board's hash H (a Lightning hold invoice and a Cashu HTLC), released by one preimage after the board approves the deliverable.",
       "steps": [
         { "name": "example-grant-lock-ln", "step": "ln.hold-invoice@1", "role": "example-treasurer",
-          "params": { "amount_msat": 10000000, "payment_hash": "{{grant_hash}}", "cltv_expiry": 144 } },
+          "params": { "amount_msat": 10000000, "payment_hash": "1da44fe35906b9e12014f1e2bfb7c2164c7d1cc87a3b0f47bc4b00e2dd5dccaf", "cltv_expiry": 144 } },
         { "name": "example-grant-lock-ecash", "step": "cashu.htlc-lock@1", "role": "example-treasurer",
-          "params": { "mint_url": "https://testnut.cashu.space", "hashlock": "{{grant_hash}}", "locktime": "{{grant_locktime}}", "refund": ["{{treasurer_refund_pubkey}}"] } },
+          "params": { "mint_url": "https://testnut.cashu.space", "hashlock": "1da44fe35906b9e12014f1e2bfb7c2164c7d1cc87a3b0f47bc4b00e2dd5dccaf", "locktime": "{{grant_locktime}}", "refund": ["020c71f845eb9cb8b941eb02554468e57021021f7289af19875caa8c110e4c9414"] } },
         { "name": "example-grant-deliverable", "step": "nostr.event-sign@1", "role": "example-member",
           "params": { "signer_role": "example-member", "kind": 1 } },
         { "name": "example-grant-review", "step": "nostr.threshold-sign@1", "role": "example-board-member",
           "params": { "k": 2, "signer_role": "example-board-member" } },
         { "name": "example-grant-release", "step": "ln.preimage-reveal@1", "role": "example-board-member",
-          "params": { "payment_hash": "{{grant_hash}}" } }
+          "params": { "payment_hash": "1da44fe35906b9e12014f1e2bfb7c2164c7d1cc87a3b0f47bc4b00e2dd5dccaf" } }
       ]
     },
     {
