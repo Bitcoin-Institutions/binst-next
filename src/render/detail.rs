@@ -310,7 +310,7 @@ fn step_extra(index: usize, step: &Step, disabled: &str) -> String {
         ));
     }
     format!(
-        r#"<div class="step-extra"><p class="step-meta">{} <span class="badge {}">{}</span> <span class="trust">Trust: {}</span></p><div class="params">{fields}</div></div>"#,
+        r#"<div class="step-extra"><p class="step-meta">{} <span class="badge {}">{}</span> <span class="step-trust">Trust: {}</span></p><div class="params">{fields}</div></div>"#,
         esc(&ty.id),
         verify_badge_class(ty.verify),
         ty.verify.label(),

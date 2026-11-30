@@ -292,7 +292,7 @@ body:has(.sheet-panel) main { padding-right: calc(min(var(--sheet-w), 100vw) + v
 /* ── Forms ───────────────────────────────────────────────────── */
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: clamp(18px, 3vw, 28px); margin-top: 18px; }
-.field { display: grid; gap: 6px; margin-top: 16px; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 16px; }
 .field:first-child { margin-top: 0; }
 .field > span { font-weight: 600; font-size: 13.5px; }
 .field em { font-style: normal; font-weight: 400; color: var(--text-dim); font-size: 12px; margin-left: 4px; }
@@ -304,11 +304,12 @@ input[type="text"], input[type="url"], textarea, select {
 input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
 input::placeholder, textarea::placeholder { color: #5d5d75; }
 select { width: auto; }
-.step-row { display: grid; grid-template-columns: 22px 1fr auto 30px; gap: 8px; align-items: center; margin-bottom: 8px; }
-.step-row select { max-width: 220px; }
+.step-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 30px; gap: 8px; align-items: center; margin-bottom: 8px; }
+.step-row select { max-width: 220px; min-width: 0; }
+.step-row input { min-width: 0; }
 .step-extra { margin: -2px 0 12px 30px; padding: 10px 12px; border-left: 2px solid var(--border-strong); }
 .step-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 12.5px; color: var(--text-dim); }
-.step-meta .trust { flex-basis: 100%; }
+.step-meta .step-trust { flex-basis: 100%; }
 .params { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
 .param { display: grid; gap: 4px; font-size: 12.5px; }
 .param > span { color: var(--text-dim); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -468,8 +469,8 @@ html.fx.jsfx .reveal.in { opacity: 1; transform: none; }
   .brand-tag { display: none; }
   .pill { height: 34px; padding: 0 10px; font-size: 12.5px; }
   .fact { grid-template-columns: 1fr; gap: 2px; }
-  .step-row { grid-template-columns: 22px 1fr 30px; }
-  .step-row select { grid-column: 2; max-width: none; }
+  .step-row { grid-template-columns: 22px minmax(0, 1fr) 30px; }
+  .step-row select { grid-column: 2; max-width: none; width: 100%; }
   .step-extra { margin-left: 0; }
 }
 
