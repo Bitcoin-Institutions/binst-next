@@ -1,0 +1,93 @@
+{
+  "_comment": "Source of truth for Example Institution (STEPS-CATALOG.md §6, decisions in §8). src/example.rs checks every step against the catalog and generates the draft files beside this one; regenerate with BLESS=1 cargo test --lib example. Values written {{like_this}} are filled in at M4, when they exist.",
+  "institution": {
+    "name": "Example Institution",
+    "slug": "example-institution",
+    "description": "Sample institution exercising the BINST step catalog. Testnet only.",
+    "website": ""
+  },
+  "roles": [
+    { "slug": "example-treasurer", "name": "Example treasurer", "description": "Receives dues, funds grants, holds the treasury reserve.", "holders": ["{{treasurer_npub_hex}}"] },
+    { "slug": "example-board-member", "name": "Example board member", "description": "One of three keys on the 2-of-3 board (UniSat, Sparrow, hardware).", "holders": ["{{board1_npub_hex}}", "{{board2_npub_hex}}", "{{board3_npub_hex}}"] },
+    { "slug": "example-member", "name": "Example member", "description": "Pays dues, onboards, delivers grant work.", "holders": ["{{member_npub_hex}}"] }
+  ],
+  "processes": [
+    {
+      "name": "example-membership-dues",
+      "description": "A member pays dues with a Lightning zap; the treasurer labels it paid and awards the member badge.",
+      "steps": [
+        { "name": "example-dues-zap", "step": "nostr.zap@1", "role": "example-member",
+          "params": { "lightning_address": "{{lnurl_address}}", "zapper_pubkey": "{{lnurl_nostr_pubkey}}", "amount_msat": 21000 } },
+        { "name": "example-dues-receipt", "step": "nostr.label@1", "role": "example-treasurer",
+          "params": { "signer_role": "example-treasurer", "label": "dues-paid" } },
+        { "name": "example-member-badge", "step": "nostr.badge-award@1", "role": "example-treasurer",
+          "params": { "role": "example-member" } }
+      ]
+    },
+    {
+      "name": "example-membership-dues-ecash",
+      "description": "The same dues paid in Cashu ecash over Nostr (a nutzap), redeemed and labelled by the treasurer.",
+      "steps": [
+        { "name": "example-dues-nutzap", "step": "nostr.nutzap@1", "role": "example-member",
+          "params": { "recipient_role": "example-treasurer", "amount": 21 } },
+        { "name": "example-dues-redeemed", "step": "cashu.receive@1", "role": "example-treasurer",
+          "params": { "from_step": 0 } },
+        { "name": "example-dues-ecash-receipt", "step": "nostr.label@1", "role": "example-treasurer",
+          "params": { "signer_role": "example-treasurer", "label": "dues-paid" } }
+      ]
+    },
+    {
+      "name": "example-board-approval",
+      "description": "The chair posts a proposal, two of three board keys approve it, the chair signs off with their testnet4 address (BIP-322), and the 2-of-3 board output pays out.",
+      "steps": [
+        { "name": "example-board-proposal", "step": "nostr.event-sign@1", "role": "example-board-member",
+          "params": { "signer_role": "example-board-member", "kind": 1 } },
+        { "name": "example-board-vote", "step": "nostr.threshold-sign@1", "role": "example-board-member",
+          "params": { "k": 2, "signer_role": "example-board-member" } },
+        { "name": "example-board-chair-signoff", "step": "btc.bip322-sign@1", "role": "example-board-member",
+          "params": { "signer_role": "example-board-member" } },
+        { "name": "example-board-cosign", "step": "btc.psbt-cosign@1", "role": "example-board-member",
+          "params": { "descriptor": "{{board_descriptor}}", "m": 2, "n": 3 } }
+      ]
+    },
+    {
+      "name": "example-member-onboarding",
+      "description": "A member logs in with LNURL-auth, proves a NIP-05 name and a testnet4 address, and receives the member badge.",
+      "steps": [
+        { "name": "example-onboarding-login", "step": "ln.lnurl-auth@1", "role": "example-member", "params": {} },
+        { "name": "example-onboarding-nip05", "step": "nostr.nip05@1", "role": "example-member", "params": {} },
+        { "name": "example-onboarding-address", "step": "btc.bip322-sign@1", "role": "example-member",
+          "params": { "signer_role": "example-member" } },
+        { "name": "example-onboarding-badge", "step": "nostr.badge-award@1", "role": "example-treasurer",
+          "params": { "role": "example-member" } }
+      ]
+    },
+    {
+      "name": "example-grant-escrow",
+      "description": "A grant locked twice under the board's hash H (a Lightning hold invoice and a Cashu HTLC), released by one preimage after the board approves the deliverable.",
+      "steps": [
+        { "name": "example-grant-lock-ln", "step": "ln.hold-invoice@1", "role": "example-treasurer",
+          "params": { "amount_msat": 10000000, "payment_hash": "{{grant_hash}}", "cltv_expiry": 144 } },
+        { "name": "example-grant-lock-ecash", "step": "cashu.htlc-lock@1", "role": "example-treasurer",
+          "params": { "mint_url": "https://testnut.cashu.space", "hashlock": "{{grant_hash}}", "locktime": "{{grant_locktime}}", "refund": ["{{treasurer_refund_pubkey}}"] } },
+        { "name": "example-grant-deliverable", "step": "nostr.event-sign@1", "role": "example-member",
+          "params": { "signer_role": "example-member", "kind": 1 } },
+        { "name": "example-grant-review", "step": "nostr.threshold-sign@1", "role": "example-board-member",
+          "params": { "k": 2, "signer_role": "example-board-member" } },
+        { "name": "example-grant-release", "step": "ln.preimage-reveal@1", "role": "example-board-member",
+          "params": { "payment_hash": "{{grant_hash}}" } }
+      ]
+    },
+    {
+      "name": "example-treasury",
+      "description": "A CLTV-timelocked treasury reserve on testnet4. Fedimint steps return when the browser SDK settles (Q6).",
+      "steps": [
+        { "name": "example-treasury-reserve", "step": "btc.timelock@1", "role": "example-treasurer",
+          "params": { "kind": "cltv", "value": "{{reserve_height}}", "script_pubkey": "{{reserve_script_pubkey}}" } }
+      ]
+    }
+  ],
+  "extra_instances": [
+    { "process": "example-board-approval", "ends": "rejected", "reject_step": 1, "note": "Shows the Rejected path: the board vote fails." }
+  ]
+}

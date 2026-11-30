@@ -1,0 +1,524 @@
+{
+  "note": "Unsigned drafts. Nothing is published without Diego's OK. created_at, pubkey, id and sig are set when signing. Every step event carries [\"binst\", <instance address, lowercase>, <step index>].",
+  "setup": [
+    {
+      "content": "",
+      "kind": 30078,
+      "purpose": "binding announcement (kind 30078)",
+      "signer": "{{issuer_nostr_pubkey}}",
+      "tags": [
+        [
+          "d",
+          "binst:{{institution_id}}"
+        ],
+        [
+          "t",
+          "binst-institution"
+        ],
+        [
+          "name",
+          "Example Institution"
+        ],
+        [
+          "bind",
+          "{{holder_address}}",
+          "{{bip322_binding_signature}}",
+          "0"
+        ]
+      ],
+      "when": "after the institution confirms; the holder signs the BIP-322 binding first"
+    },
+    {
+      "content": "",
+      "kind": 30009,
+      "purpose": "role definition example-treasurer",
+      "signer": "{{issuer_nostr_pubkey}}",
+      "tags": [
+        [
+          "d",
+          "binst:{{institution_id}}:role:example-treasurer"
+        ],
+        [
+          "name",
+          "Example treasurer"
+        ],
+        [
+          "description",
+          "Receives dues, funds grants, holds the treasury reserve."
+        ]
+      ],
+      "when": "setup"
+    },
+    {
+      "content": "",
+      "kind": 30009,
+      "purpose": "role definition example-board-member",
+      "signer": "{{issuer_nostr_pubkey}}",
+      "tags": [
+        [
+          "d",
+          "binst:{{institution_id}}:role:example-board-member"
+        ],
+        [
+          "name",
+          "Example board member"
+        ],
+        [
+          "description",
+          "One of three keys on the 2-of-3 board (UniSat, Sparrow, hardware)."
+        ]
+      ],
+      "when": "setup"
+    },
+    {
+      "content": "",
+      "kind": 30009,
+      "purpose": "role definition example-member",
+      "signer": "{{issuer_nostr_pubkey}}",
+      "tags": [
+        [
+          "d",
+          "binst:{{institution_id}}:role:example-member"
+        ],
+        [
+          "name",
+          "Example member"
+        ],
+        [
+          "description",
+          "Pays dues, onboards, delivers grant work."
+        ]
+      ],
+      "when": "setup"
+    },
+    {
+      "content": "",
+      "kind": 8,
+      "purpose": "award example-treasurer to {{treasurer_npub_hex}}",
+      "signer": "{{issuer_nostr_pubkey}}",
+      "tags": [
+        [
+          "a",
+          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-treasurer"
+        ],
+        [
+          "p",
+          "{{treasurer_npub_hex}}"
+        ]
+      ],
+      "when": "setup"
+    },
+    {
+      "content": "",
+      "kind": 8,
+      "purpose": "award example-board-member to {{board1_npub_hex}}",
+      "signer": "{{issuer_nostr_pubkey}}",
+      "tags": [
+        [
+          "a",
+          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-board-member"
+        ],
+        [
+          "p",
+          "{{board1_npub_hex}}"
+        ]
+      ],
+      "when": "setup"
+    },
+    {
+      "content": "",
+      "kind": 8,
+      "purpose": "award example-board-member to {{board2_npub_hex}}",
+      "signer": "{{issuer_nostr_pubkey}}",
+      "tags": [
+        [
+          "a",
+          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-board-member"
+        ],
+        [
+          "p",
+          "{{board2_npub_hex}}"
+        ]
+      ],
+      "when": "setup"
+    },
+    {
+      "content": "",
+      "kind": 8,
+      "purpose": "award example-board-member to {{board3_npub_hex}}",
+      "signer": "{{issuer_nostr_pubkey}}",
+      "tags": [
+        [
+          "a",
+          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-board-member"
+        ],
+        [
+          "p",
+          "{{board3_npub_hex}}"
+        ]
+      ],
+      "when": "setup"
+    },
+    {
+      "content": "",
+      "kind": 8,
+      "purpose": "award example-member to {{member_npub_hex}}",
+      "signer": "{{issuer_nostr_pubkey}}",
+      "tags": [
+        [
+          "a",
+          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-member"
+        ],
+        [
+          "p",
+          "{{member_npub_hex}}"
+        ]
+      ],
+      "when": "setup"
+    },
+    {
+      "content": "",
+      "kind": 10019,
+      "purpose": "NIP-61 nutzap info (kind 10019)",
+      "signer": "{{treasurer_npub_hex}}",
+      "tags": [
+        [
+          "mint",
+          "https://testnut.cashu.space",
+          "sat"
+        ],
+        [
+          "pubkey",
+          "{{treasurer_p2pk_pubkey}}"
+        ],
+        [
+          "relay",
+          "{{relay_url}}"
+        ]
+      ],
+      "when": "setup, before any nutzap"
+    },
+    {
+      "content": "",
+      "kind": 30078,
+      "purpose": "revocation list, empty (kind 30078)",
+      "signer": "{{issuer_nostr_pubkey}}",
+      "tags": [
+        [
+          "d",
+          "binst:{{institution_id}}:revoked"
+        ]
+      ],
+      "when": "setup"
+    }
+  ],
+  "steps": [
+    {
+      "content": "",
+      "kind": 9734,
+      "process": "example-membership-dues",
+      "purpose": "zap request (kind 9734), sent to the LNURL server, not to relays",
+      "signer": "{{member_npub_hex}}",
+      "step": 0,
+      "step_name": "example-dues-zap",
+      "tags": [
+        [
+          "p",
+          "{{treasurer_npub_hex}}"
+        ],
+        [
+          "amount",
+          "21000"
+        ],
+        [
+          "relays",
+          "{{relay_url}}"
+        ],
+        [
+          "binst_ref",
+          "{{binst_ref:example-membership-dues:0}}"
+        ],
+        [
+          "binst",
+          "{{instance:example-membership-dues}}",
+          "0"
+        ]
+      ],
+      "when": "at the step"
+    },
+    {
+      "content": "",
+      "kind": 9735,
+      "process": "example-membership-dues",
+      "purpose": "zap receipt (kind 9735), published by the LNURL server",
+      "signer": "{{lnurl_nostr_pubkey}}",
+      "step": 0,
+      "step_name": "example-dues-zap",
+      "tags": [
+        [
+          "bolt11",
+          "{{zap_bolt11}}"
+        ],
+        [
+          "description",
+          "{{zap_request_json}}"
+        ],
+        [
+          "binst",
+          "{{instance:example-membership-dues}}",
+          "0"
+        ]
+      ],
+      "when": "at the step"
+    },
+    {
+      "content": "",
+      "kind": 1985,
+      "process": "example-membership-dues",
+      "purpose": "NIP-32 label (kind 1985)",
+      "signer": "{{treasurer_npub_hex}}",
+      "step": 1,
+      "step_name": "example-dues-receipt",
+      "tags": [
+        [
+          "L",
+          "binst"
+        ],
+        [
+          "l",
+          "dues-paid",
+          "binst"
+        ],
+        [
+          "binst",
+          "{{instance:example-membership-dues}}",
+          "1"
+        ]
+      ],
+      "when": "at the step"
+    },
+    {
+      "content": "",
+      "kind": 8,
+      "process": "example-membership-dues",
+      "purpose": "badge award example-member (kind 8), from the institution's bound key",
+      "signer": "{{issuer_nostr_pubkey}}",
+      "step": 2,
+      "step_name": "example-member-badge",
+      "tags": [
+        [
+          "a",
+          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-member"
+        ],
+        [
+          "p",
+          "{{member_npub_hex}}"
+        ],
+        [
+          "binst",
+          "{{instance:example-membership-dues}}",
+          "2"
+        ]
+      ],
+      "when": "at the step"
+    },
+    {
+      "content": "",
+      "kind": 9321,
+      "process": "example-membership-dues-ecash",
+      "purpose": "nutzap (kind 9321) with DLEQ-carrying proofs",
+      "signer": "{{member_npub_hex}}",
+      "step": 0,
+      "step_name": "example-dues-nutzap",
+      "tags": [
+        [
+          "proof",
+          "{{cashu_proof_json}}"
+        ],
+        [
+          "u",
+          "https://testnut.cashu.space"
+        ],
+        [
+          "p",
+          "{{treasurer_npub_hex}}"
+        ],
+        [
+          "binst",
+          "{{instance:example-membership-dues-ecash}}",
+          "0"
+        ]
+      ],
+      "when": "at the step"
+    },
+    {
+      "content": "",
+      "kind": 1985,
+      "process": "example-membership-dues-ecash",
+      "purpose": "NIP-32 label (kind 1985)",
+      "signer": "{{treasurer_npub_hex}}",
+      "step": 2,
+      "step_name": "example-dues-ecash-receipt",
+      "tags": [
+        [
+          "L",
+          "binst"
+        ],
+        [
+          "l",
+          "dues-paid",
+          "binst"
+        ],
+        [
+          "binst",
+          "{{instance:example-membership-dues-ecash}}",
+          "2"
+        ]
+      ],
+      "when": "at the step"
+    },
+    {
+      "content": "{{text}}",
+      "kind": 1,
+      "process": "example-board-approval",
+      "purpose": "signed note (kind 1)",
+      "signer": "{{board_member_npub_hex}}",
+      "step": 0,
+      "step_name": "example-board-proposal",
+      "tags": [
+        [
+          "binst",
+          "{{instance:example-board-approval}}",
+          "0"
+        ]
+      ],
+      "when": "at the step"
+    },
+    {
+      "content": "+",
+      "kind": 7,
+      "process": "example-board-approval",
+      "purpose": "approval (kind 7) of the previous step's event",
+      "signer": "{{board1_npub_hex}}",
+      "step": 1,
+      "step_name": "example-board-vote",
+      "tags": [
+        [
+          "e",
+          "{{event_id:example-board-approval:0}}"
+        ],
+        [
+          "binst",
+          "{{instance:example-board-approval}}",
+          "1"
+        ]
+      ],
+      "when": "at the step"
+    },
+    {
+      "content": "+",
+      "kind": 7,
+      "process": "example-board-approval",
+      "purpose": "approval (kind 7) of the previous step's event",
+      "signer": "{{board2_npub_hex}}",
+      "step": 1,
+      "step_name": "example-board-vote",
+      "tags": [
+        [
+          "e",
+          "{{event_id:example-board-approval:0}}"
+        ],
+        [
+          "binst",
+          "{{instance:example-board-approval}}",
+          "1"
+        ]
+      ],
+      "when": "at the step"
+    },
+    {
+      "content": "",
+      "kind": 8,
+      "process": "example-member-onboarding",
+      "purpose": "badge award example-member (kind 8), from the institution's bound key",
+      "signer": "{{issuer_nostr_pubkey}}",
+      "step": 3,
+      "step_name": "example-onboarding-badge",
+      "tags": [
+        [
+          "a",
+          "30009:{{issuer_nostr_pubkey}}:binst:{{institution_id}}:role:example-member"
+        ],
+        [
+          "p",
+          "{{member_npub_hex}}"
+        ],
+        [
+          "binst",
+          "{{instance:example-member-onboarding}}",
+          "3"
+        ]
+      ],
+      "when": "at the step"
+    },
+    {
+      "content": "{{text}}",
+      "kind": 1,
+      "process": "example-grant-escrow",
+      "purpose": "signed note (kind 1)",
+      "signer": "{{member_npub_hex}}",
+      "step": 2,
+      "step_name": "example-grant-deliverable",
+      "tags": [
+        [
+          "binst",
+          "{{instance:example-grant-escrow}}",
+          "2"
+        ]
+      ],
+      "when": "at the step"
+    },
+    {
+      "content": "+",
+      "kind": 7,
+      "process": "example-grant-escrow",
+      "purpose": "approval (kind 7) of the previous step's event",
+      "signer": "{{board1_npub_hex}}",
+      "step": 3,
+      "step_name": "example-grant-review",
+      "tags": [
+        [
+          "e",
+          "{{event_id:example-grant-escrow:2}}"
+        ],
+        [
+          "binst",
+          "{{instance:example-grant-escrow}}",
+          "3"
+        ]
+      ],
+      "when": "at the step"
+    },
+    {
+      "content": "+",
+      "kind": 7,
+      "process": "example-grant-escrow",
+      "purpose": "approval (kind 7) of the previous step's event",
+      "signer": "{{board2_npub_hex}}",
+      "step": 3,
+      "step_name": "example-grant-review",
+      "tags": [
+        [
+          "e",
+          "{{event_id:example-grant-escrow:2}}"
+        ],
+        [
+          "binst",
+          "{{instance:example-grant-escrow}}",
+          "3"
+        ]
+      ],
+      "when": "at the step"
+    }
+  ]
+}

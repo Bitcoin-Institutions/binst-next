@@ -22,6 +22,8 @@ mod bip322;
 mod connect;
 // Evidence checks for the step catalog (STEPS-CATALOG.md).
 mod evidence;
+#[cfg(test)]
+mod example;
 mod featured;
 mod handoff;
 mod load;

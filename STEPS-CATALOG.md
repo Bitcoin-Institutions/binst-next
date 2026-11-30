@@ -1,6 +1,6 @@
 # BINST step catalog v1 (proposal, 2026-11-16)
 
-Status: **approved 2026-11-16; S0 and S1 built** (committed 58cfc21 on `wip/steps-catalog`). Diego answered the §8 questions on 2026-11-18; §6 and §7 reflect those answers.
+Status: **approved 2026-11-16; S0 and S1 built** (committed 58cfc21 on `wip/steps-catalog`). M4 drafts and dry-run plan: `examples/example-institution/` (branch `wip/example-institution`). Diego answered the §8 questions on 2026-11-18; §6 and §7 reflect those answers.
 
 The catalog defines a standard set of process step types built on payments, signatures and Nostr actions. It also plans one sample institution, `example-institution`, that uses them. Testnet only, never mainnet. Nothing here is broadcast or published.
 
@@ -229,8 +229,8 @@ Every family except Fedimint appears at least twice, and every process but `exam
 | Medium | Count |
 |---|---|
 | testnet4 | institution 2 (commit + reveal) + 6 templates × 2 = 14 inscription txs (fewer if the stack planner batches children), plus treasury fund and spend (2) and reserve fund and spend (2) = **about 18**. Fees are a few thousand sats at 1–2 sat/vB. |
-| Citrea testnet | 7 `createInstance` + 20 step executions + 1 rejection = **about 28 txs** (about 190k gas each with R7). Plus one R8 factory deploy, which is Diego's. |
-| Nostr | binding 1, role definitions 3, awards about 6, step events about 14 (zap request and receipt, 2 labels, nutzap and 10019, board proposal and 2 signatures, deliverable, 2 approvals), revocation list 1 = **about 25 events** |
+| Citrea testnet | 7 `createInstance` + 20 step executions + 2 on the rejected instance (its proposal, then the rejected vote) = **29 txs** (about 190k gas each with R7). Exact list: `examples/example-institution/citrea-calls.json`. |
+| Nostr | setup 11 (binding, 3 role definitions, 5 role awards, the treasurer's kind 10019, the revocation list) + step events 13 (zap request and receipt, 2 labels, badge award ×2, nutzap, proposal, deliverable, 2 × 2 approvals) = **24 events**. Drafts: `examples/example-institution/nostr-events.json`. |
 | Off-chain test rails | Lightning on Mutinynet about 3 payments, Cashu about 4 mint/swap operations |
 
 ### 6.4 Explorable without a wallet
