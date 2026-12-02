@@ -18,7 +18,8 @@
       "description": "A member pays dues with a Lightning zap; the treasurer labels it paid and awards the member badge.",
       "steps": [
         { "name": "example-dues-zap", "step": "nostr.zap@1", "role": "example-member",
-          "params": { "lightning_address": "{{lnurl_address}}", "zapper_pubkey": "{{lnurl_nostr_pubkey}}", "amount_msat": 21000 } },
+          "params": { "lightning_address": "{{lnurl_address}}", "zapper_pubkey": "{{lnurl_nostr_pubkey}}",
+                      "recipient_pubkey": "a6d2f3404620793c9180533eedce4d77d4026cd08c3640dcf23ab124d49fc961", "amount_msat": 21000 } },
         { "name": "example-dues-receipt", "step": "nostr.label@1", "role": "example-treasurer",
           "params": { "signer_role": "example-treasurer", "label": "dues-paid" } },
         { "name": "example-member-badge", "step": "nostr.badge-award@1", "role": "example-treasurer",
@@ -44,9 +45,9 @@
         { "name": "example-board-proposal", "step": "nostr.event-sign@1", "role": "example-board-member",
           "params": { "signer_role": "example-board-member", "kind": 1 } },
         { "name": "example-board-vote", "step": "nostr.threshold-sign@1", "role": "example-board-member",
-          "params": { "k": 2, "signer_role": "example-board-member" } },
+          "params": { "k": 2, "signer_role": "example-board-member", "kind": 7, "proposal_step": 0 } },
         { "name": "example-board-chair-signoff", "step": "btc.bip322-sign@1", "role": "example-board-member",
-          "params": { "signer_role": "example-board-member" } },
+          "params": { "signer_role": "example-board-member", "message": "The board approves the proposal" } },
         { "name": "example-board-cosign", "step": "btc.psbt-cosign@1", "role": "example-board-member",
           "params": { "descriptor": "{{board_descriptor}}", "m": 2, "n": 3 } }
       ]
@@ -55,10 +56,11 @@
       "name": "example-member-onboarding",
       "description": "A member logs in with LNURL-auth, proves a NIP-05 name and a testnet4 address, and receives the member badge.",
       "steps": [
-        { "name": "example-onboarding-login", "step": "ln.lnurl-auth@1", "role": "example-member", "params": {} },
+        { "name": "example-onboarding-login", "step": "ln.lnurl-auth@1", "role": "example-member",
+          "params": { "linking_key": "{{member_linking_key}}" } },
         { "name": "example-onboarding-nip05", "step": "nostr.nip05@1", "role": "example-member", "params": {} },
         { "name": "example-onboarding-address", "step": "btc.bip322-sign@1", "role": "example-member",
-          "params": { "signer_role": "example-member" } },
+          "params": { "signer_role": "example-member", "message": "This address belongs to the member" } },
         { "name": "example-onboarding-badge", "step": "nostr.badge-award@1", "role": "example-treasurer",
           "params": { "role": "example-member" } }
       ]
@@ -68,13 +70,15 @@
       "description": "A grant locked twice under the board's hash H (a Lightning hold invoice and a Cashu HTLC), released by one preimage after the board approves the deliverable.",
       "steps": [
         { "name": "example-grant-lock-ln", "step": "ln.hold-invoice@1", "role": "example-treasurer",
-          "params": { "amount_msat": 10000000, "payment_hash": "1da44fe35906b9e12014f1e2bfb7c2164c7d1cc87a3b0f47bc4b00e2dd5dccaf", "cltv_expiry": 144 } },
+          "params": { "payee_node_id": "{{treasurer_node_id}}", "amount_msat": 10000000,
+                      "payment_hash": "1da44fe35906b9e12014f1e2bfb7c2164c7d1cc87a3b0f47bc4b00e2dd5dccaf", "cltv_expiry": 2000 } },
         { "name": "example-grant-lock-ecash", "step": "cashu.htlc-lock@1", "role": "example-treasurer",
-          "params": { "mint_url": "https://testnut.cashu.space", "hashlock": "1da44fe35906b9e12014f1e2bfb7c2164c7d1cc87a3b0f47bc4b00e2dd5dccaf", "locktime": "{{grant_locktime}}", "refund": ["020c71f845eb9cb8b941eb02554468e57021021f7289af19875caa8c110e4c9414"] } },
+          "params": { "mint_url": "https://testnut.cashu.space", "hashlock": "1da44fe35906b9e12014f1e2bfb7c2164c7d1cc87a3b0f47bc4b00e2dd5dccaf",
+                      "pubkeys": ["{{grantee_p2pk_pubkey}}"], "locktime": "{{grant_locktime}}", "refund": ["020c71f845eb9cb8b941eb02554468e57021021f7289af19875caa8c110e4c9414"] } },
         { "name": "example-grant-deliverable", "step": "nostr.event-sign@1", "role": "example-member",
           "params": { "signer_role": "example-member", "kind": 1 } },
         { "name": "example-grant-review", "step": "nostr.threshold-sign@1", "role": "example-board-member",
-          "params": { "k": 2, "signer_role": "example-board-member" } },
+          "params": { "k": 2, "signer_role": "example-board-member", "kind": 7, "proposal_step": 2 } },
         { "name": "example-grant-release", "step": "ln.preimage-reveal@1", "role": "example-board-member",
           "params": { "payment_hash": "1da44fe35906b9e12014f1e2bfb7c2164c7d1cc87a3b0f47bc4b00e2dd5dccaf" } }
       ]

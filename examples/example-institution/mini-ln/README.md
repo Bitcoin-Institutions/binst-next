@@ -30,18 +30,23 @@ Mutinynet facts, from MutinyWallet/mutiny-net and blog.mutinywallet.com/mutinyne
 5. `docker compose up -d lnbits`. In the admin UI create wallets for the treasurer and the member, enable
    LNURLp, and turn on zaps with the treasurer's Nostr key.
 6. Expose LNbits over HTTPS with **Tailscale Funnel** (Diego, 2026-11-29). Funnel publishes to the internet,
-   so mount only the two LNURL-pay paths a zap needs, never the LNbits UI or API root:
+   so mount only the two paths a zap needs: the Lightning-address lookup and the LNURL-pay callback. Never the
+   LNbits UI, its API root, or `/lnurlp/api/v1` (that also serves the LNURLp management API, guarded only by an
+   API key):
    ```bash
    tailscale funnel --bg --set-path /.well-known/lnurlp http://127.0.0.1:5000/.well-known/lnurlp
-   tailscale funnel --bg --set-path /lnurlp/api/v1 http://127.0.0.1:5000/lnurlp/api/v1
+   tailscale funnel --bg --set-path /lnurlp/api/v1/lnurl/cb http://127.0.0.1:5000/lnurlp/api/v1/lnurl/cb
    tailscale funnel status
    ```
    - Funnel needs HTTPS certificates on in the tailnet, and the `funnel` node attribute for the Mini in the
      tailnet policy. Both are Diego's settings.
    - The address becomes `treasurer@<mini>.<tailnet>.ts.net`, which is `{{lnurl_address}}`. The LNURLp
      link's `nostrPubkey` becomes `{{lnurl_nostr_pubkey}}`.
-   - Check the paths against the pinned LNbits version (the LNURLp extension's callback path) before
-     turning Funnel on. `tailscale funnel reset` takes it all down.
+   - Check the callback path against the pinned LNbits version before turning Funnel on, then check that the
+     callback LNbits hands out is the public one: `curl https://<host>/.well-known/lnurlp/treasurer` must
+     return a `callback` starting with `https://<mini>.<tailnet>.ts.net/lnurlp/api/v1/lnurl/cb/`. If it shows
+     `http://` or `127.0.0.1`, LNbits isn't trusting Funnel's forwarded headers (set `FORWARDED_ALLOW_IPS`).
+     `tailscale funnel reset` takes it all down.
 
 ## Checks
 - `lncli --network=signet addholdinvoice <hash> 1000`, then `lookupinvoice`, then `cancelinvoice` (hold

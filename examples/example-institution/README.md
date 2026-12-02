@@ -29,15 +29,23 @@ instance address. They are listed under each phase.
 4. Mutinynet Lightning: one node with hold-invoice support, plus an LNURL-pay server with a `nostrPubkey`
    (`{{lnurl_address}}`, `{{lnurl_nostr_pubkey}}`).
 5. Cashu: testnut.cashu.space (fake ecash). The treasurer's P2PK key → `{{treasurer_p2pk_pubkey}}`.
-6. Grant hash: a board member picks the preimage and shares only `{{grant_hash}}` = sha256(preimage).
+6. Grant hash: for this test run the preimage was generated on Diego's laptop by `tools/phase_a_keys.py` and
+   sits in the git-ignored `.secrets/phase-a.json`; only `{{grant_hash}}` = sha256(preimage) is public. The
+   releasing board member publishes it at the release step. Trust: whoever holds that file can release the grant
+   early. In a real institution the releasing board member generates the preimage on their own device.
+7. Keys that appear only with their wallets: the treasurer's Lightning node id (`{{treasurer_node_id}}`, which
+   pins the hold invoice's payee), the member's LNURL-auth linking key for the app's domain
+   (`{{member_linking_key}}`), and the grantee's Cashu P2PK key (`{{grantee_p2pk_pubkey}}`, which locks the
+   grant's ecash HTLC so the public preimage alone cannot redeem it).
 
 ## Phase B: testnet4 inscriptions (Diego signs, about 14 tx)
 | # | What | Signs | Tx |
 |---|---|---|---|
 | B1 | `institution.json` through the Create page | holder | commit + reveal |
-| B2–B7 | each `templates/*.json` through Define a process, with `{{institution_id}}` = B1's ID | holder | 2 each |
+| B2–B7 | each `templates/*.json` through Define a process, with `{{institution_id}}` = B1's ID. **Blocked until S2 lands** the v1 schema `$defs` in binst-protocol: the published schema only accepts `v: 0`, and an inscription cannot be changed afterwards | holder | 2 each |
 
-Fill-ins before B5 and B6: `{{grant_hash}}`, `{{grant_locktime}}`, `{{treasurer_refund_pubkey}}`,
+Fill-ins before B4–B6: `{{grant_hash}}`, `{{grant_locktime}}`, `{{treasurer_refund_pubkey}}`, `{{treasurer_node_id}}`,
+`{{grantee_p2pk_pubkey}}`, `{{member_linking_key}}`,
 `{{reserve_height}}`, `{{reserve_script_pubkey}}`, `{{board_descriptor}}`. These are inscribed for good, so they
 must be final. Fee rate 1–2 sat/vB: a few thousand sats in total.
 
@@ -58,7 +66,8 @@ the browser before sending it.
 - **Board approval:** chair's proposal note → two board approvals (kind 7) → chair's BIP-322 sign-off → fund the
   2-of-3 output and spend it with `binst_ref` in `OP_RETURN` (2 testnet4 tx).
 - **Onboarding:** LNURL-auth on the step's `k1` → NIP-05 check → BIP-322 address proof → member badge.
-- **Grant escrow:** hold invoice and Cashu HTLC under H → deliverable note → two board approvals → reveal the
+- **Grant escrow:** hold invoice (final CLTV 2,000 blocks, about 17 hours on Mutinynet, so it outlasts the
+  escrow) and Cashu HTLC under H, locked to the grantee's key → deliverable note → two board approvals → reveal the
   preimage, which settles both locks.
 - **Treasury:** fund the CLTV reserve and spend it after `{{reserve_height}}` (2 testnet4 tx, the spend waits
   for the height).
@@ -82,8 +91,12 @@ in the browser.
    first.
 2. **Q8 slug:** the app's announcement uses `d = binst:<inscription id>`, so `example-institution` appears in
    the role, process and step names, not in that `d` tag.
-3. **Roles aren't enforced:** the Evidence panel checks signatures, but not that a signer holds the step's role.
-4. **`btc.pay` and `btc.timelock` evidence:** the block root comes in the evidence and isn't fetched from
-   testnet4 yet.
-5. **Approvals use kind 7 reactions** to the event under review, each tagged with the step. The catalog doesn't
-   fix the event kind for `nostr.threshold-sign`.
+3. **Roles aren't resolved yet:** the Evidence panel checks signatures, but not that a signer holds the step's
+   role, so every role-bound step (labels, badges, votes, BIP-322 sign-offs) shows *Unchecked*, not ✓.
+4. **`btc.pay` and `btc.timelock` evidence:** the browser doesn't fetch testnet4 block headers yet, so these
+   steps show *Unchecked*. A root given in the evidence is not trusted.
+5. **Approvals are kind 7 reactions** with an `e` tag on the step the template names as `proposal_step`; the
+   template pins both.
+6. **Ecash evidence:** the drafts publish each proof's `Y` and DLEQ, never its secret next to `C` (that would be
+   spendable). The HTLC's secret is recorded only after the grantee redeems it. The mint keyset comes with the
+   evidence and isn't fetched from testnut yet, so Cashu steps show *Unchecked*.

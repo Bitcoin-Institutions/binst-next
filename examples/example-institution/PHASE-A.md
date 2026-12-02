@@ -9,7 +9,8 @@ Docker, reached publicly through Tailscale Funnel, a second Sparrow key stands i
   - Secrets: `.secrets/phase-a.json` (git-ignored, mode 600, never printed).
   - Public parts: `phase-a.public.json`, already filled into `example.json` and the drafts.
   - Grant hash H (inscribed in `05-example-grant-escrow.json`):
-    `1da44fe35906b9e12014f1e2bfb7c2164c7d1cc87a3b0f47bc4b00e2dd5dccaf`. The preimage sits in the secrets file
+    `1da44fe35906b9e12014f1e2bfb7c2164c7d1cc87a3b0f47bc4b00e2dd5dccaf`. The preimage was generated here on
+    the laptop, not by a board member (the README says the same); it sits in the secrets file
     until the grant release step.
 - **Board descriptor tool:** `tools/board_descriptor.sh K1 K2 K3` builds `tr(<NUMS>,multi_a(2,K1,K2,K3))`
   and its testnet4 address with a throwaway offline bitcoind. Tested with sample keys.
@@ -44,6 +45,9 @@ Docker, reached publicly through Tailscale Funnel, a second Sparrow key stands i
 | `{{institution_id}}` | the B1 reveal | after B1 |
 | `{{board_descriptor}}` | the three board keys → `tools/board_descriptor.sh` | before B4 |
 | `{{lnurl_address}}`, `{{lnurl_nostr_pubkey}}` | LNbits LNURLp, zaps on | before B2 |
+| `{{treasurer_node_id}}` | the treasurer's LND node id (`lncli getinfo`) | before B6 |
+| `{{member_linking_key}}` | the member's LNURL-auth key for the app's domain | before B5 |
+| `{{grantee_p2pk_pubkey}}` | the grantee's (member's) Cashu wallet P2PK key | before B6 |
 | `{{grant_locktime}}`, `{{reserve_height}}`, `{{reserve_script_pubkey}}` | your choice; the reserve script from the treasurer's key | before B6/B7 |
 | `{{template_id:…}}`, `{{instance:…}}`, event ids and evidence | earlier results | phases B–E |
 | `{{bip322_binding_signature}}` | the holder signs in the Members page | phase C |

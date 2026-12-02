@@ -174,7 +174,7 @@
     },
     {
       "args": {
-        "data": "{\"e\":{\"dleq\":\"{{dleq}}\",\"event\":\"{{event}}\"},\"t\":\"nostr.nutzap@1\"}",
+        "data": "{\"e\":{\"event\":\"{{event}}\",\"keyset\":\"{{keyset}}\"},\"t\":\"nostr.nutzap@1\"}",
         "status": 1
       },
       "call": "executeStep(uint8,string)",
@@ -218,7 +218,7 @@
     },
     {
       "args": {
-        "data": "{\"e\":{\"events\":\"{{events}}\"},\"t\":\"nostr.threshold-sign@1\"}",
+        "data": "{\"e\":{\"events\":\"{{events}}\",\"proposal\":\"{{proposal}}\"},\"t\":\"nostr.threshold-sign@1\"}",
         "status": 1
       },
       "call": "executeStep(uint8,string)",
@@ -229,7 +229,7 @@
     },
     {
       "args": {
-        "data": "{\"e\":{\"address\":\"{{address}}\",\"message\":\"{{message}}\",\"signature\":\"{{signature}}\"},\"t\":\"btc.bip322-sign@1\"}",
+        "data": "{\"e\":{\"address\":\"{{address}}\",\"signature\":\"{{signature}}\"},\"t\":\"btc.bip322-sign@1\"}",
         "status": 1
       },
       "call": "executeStep(uint8,string)",
@@ -273,7 +273,7 @@
     },
     {
       "args": {
-        "data": "{\"e\":{\"address\":\"{{address}}\",\"message\":\"{{message}}\",\"signature\":\"{{signature}}\"},\"t\":\"btc.bip322-sign@1\"}",
+        "data": "{\"e\":{\"address\":\"{{address}}\",\"signature\":\"{{signature}}\"},\"t\":\"btc.bip322-sign@1\"}",
         "status": 1
       },
       "call": "executeStep(uint8,string)",
@@ -306,7 +306,7 @@
     },
     {
       "args": {
-        "data": "{\"e\":{\"dleq\":\"{{dleq}}\",\"secrets\":\"{{secrets}}\"},\"t\":\"cashu.htlc-lock@1\"}",
+        "data": "{\"e\":{\"keyset\":\"{{keyset}}\",\"proofs\":\"{{proofs}}\"},\"t\":\"cashu.htlc-lock@1\"}",
         "status": 1
       },
       "call": "executeStep(uint8,string)",
@@ -328,7 +328,7 @@
     },
     {
       "args": {
-        "data": "{\"e\":{\"events\":\"{{events}}\"},\"t\":\"nostr.threshold-sign@1\"}",
+        "data": "{\"e\":{\"events\":\"{{events}}\",\"proposal\":\"{{proposal}}\"},\"t\":\"nostr.threshold-sign@1\"}",
         "status": 1
       },
       "call": "executeStep(uint8,string)",

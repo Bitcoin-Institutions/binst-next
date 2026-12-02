@@ -235,7 +235,7 @@
           "{{relay_url}}"
         ],
         [
-          "binst_ref",
+          "binst-ref",
           "{{binst_ref:example-membership-dues:0}}"
         ],
         [
@@ -255,6 +255,10 @@
       "step": 0,
       "step_name": "example-dues-zap",
       "tags": [
+        [
+          "p",
+          "a6d2f3404620793c9180533eedce4d77d4026cd08c3640dcf23ab124d49fc961"
+        ],
         [
           "bolt11",
           "{{zap_bolt11}}"

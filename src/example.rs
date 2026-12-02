@@ -223,9 +223,9 @@ fn nostr_drafts(ex: &Example) -> Value {
                 "nostr.zap@1" => {
                     add(&signer, "zap request (kind 9734), sent to the LNURL server, not to relays", 9734,
                         vec![vec!["p".into(), treasurer.clone()], vec!["amount".into(), s.params["amount_msat"].to_string()],
-                             vec!["relays".into(), "{{relay_url}}".into()], vec!["binst_ref".into(), format!("{{{{binst_ref:{}:{i}}}}}", process.name)]], "");
+                             vec!["relays".into(), "{{relay_url}}".into()], vec!["binst-ref".into(), format!("{{{{binst_ref:{}:{i}}}}}", process.name)]], "");
                     add("{{lnurl_nostr_pubkey}}", "zap receipt (kind 9735), published by the LNURL server", 9735,
-                        vec![vec!["bolt11".into(), "{{zap_bolt11}}".into()], vec!["description".into(), "{{zap_request_json}}".into()]], "");
+                        vec![vec!["p".into(), treasurer.clone()], vec!["bolt11".into(), "{{zap_bolt11}}".into()], vec!["description".into(), "{{zap_request_json}}".into()]], "");
                 }
                 "nostr.label@1" => add(&signer, "NIP-32 label (kind 1985)", 1985,
                     vec![vec!["L".into(), "binst".into()], vec!["l".into(), s.params["label"].as_str().unwrap_or_default().into(), "binst".into()]], ""),
@@ -376,4 +376,34 @@ fn example_counts_match_the_plan() {
     let nostr = nostr_drafts(&ex);
     let n = nostr["setup"].as_array().unwrap().len() + nostr["steps"].as_array().unwrap().len();
     assert_eq!(n, 24, "11 setup events + 13 step events");
+}
+
+#[test]
+fn example_drafts_carry_what_the_verifiers_check() {
+    let ex = example();
+    let drafts = nostr_drafts(&ex);
+    let steps = drafts["steps"].as_array().unwrap();
+    let tag = |e: &Value, name: &str| e["tags"].as_array().unwrap().iter().any(|t| t[0] == name);
+    // Zap: the request carries `binst-ref` (the name `check_zap` reads) and
+    // both request and receipt name the recipient in `p`.
+    for kind in [9734, 9735] {
+        let e = steps.iter().find(|e| e["kind"] == kind).unwrap();
+        assert!(tag(e, "p"), "kind {kind} has no p tag");
+    }
+    assert!(tag(steps.iter().find(|e| e["kind"] == 9734).unwrap(), "binst-ref"));
+    // Votes point at the event of the step their template names as the proposal.
+    for process in &ex.processes {
+        for (i, s) in process.steps.iter().enumerate().filter(|(_, s)| s.step == "nostr.threshold-sign@1") {
+            let proposal = s.params["proposal_step"].as_u64().unwrap();
+            let want = format!("{{{{event_id:{}:{proposal}}}}}", process.name);
+            let votes: Vec<_> = steps.iter().filter(|e| e["process"] == process.name.as_str() && e["step"] == i).collect();
+            assert_eq!(votes.len(), 2);
+            assert!(votes.iter().all(|v| v["kind"] == 7 && v["tags"].as_array().unwrap().iter().any(|t| t[0] == "e" && t[1] == want.as_str())));
+        }
+    }
+    // The grant's ecash HTLC is locked to the grantee, and the hold invoice
+    // outlasts the escrow (Mutinynet: 30-second blocks).
+    let grant = ex.processes.iter().find(|p| p.name == "example-grant-escrow").unwrap();
+    assert!(grant.steps[1].params["pubkeys"].as_array().is_some_and(|a| !a.is_empty()));
+    assert!(grant.steps[0].params["cltv_expiry"].as_u64().unwrap() >= 2000);
 }
