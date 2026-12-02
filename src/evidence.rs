@@ -283,33 +283,56 @@ pub fn check_threshold(events: &[Event], k: usize, kind: u32, signers: &[String]
     Ok(counted)
 }
 
+/// What a zap step expects: the recipient's zapper, the recipient, the least
+/// amount and this step's `binst_ref`.
+pub struct ZapExpect<'a> {
+    pub zapper: &'a str,
+    pub recipient: &'a str,
+    pub min_amount_msat: Option<u64>,
+    pub binst_ref: &'a [u8; 32],
+}
+
+fn has_tag(event: &Event, name: &str, value: &str) -> bool {
+    event.tags.iter().any(|t| t.len() >= 2 && t[0] == name && t[1] == value)
+}
+
 /// A NIP-57 zap that is also a proof of payment: the payer's request (9734)
 /// and the zapper's receipt (9735) are both valid, the receipt embeds that
-/// request, the invoice commits to it, the request carries this step's
-/// `binst_ref`, and the preimage matches. NIP-57 alone is not a proof of
-/// payment; the preimage is what makes it one.
-pub fn check_zap(request: &Event, receipt: &Event, zapper: &str, preimage_hex: &str, binst_ref: &[u8; 32]) -> Result<Bolt11, String> {
+/// request (re-verified, not matched by id alone), both name the recipient in
+/// `p`, the invoice commits to the request and pays at least the step's
+/// amount, the request carries this step's `binst_ref`, and the preimage
+/// matches. NIP-57 alone is not a proof of payment; the preimage is what makes
+/// it one.
+pub fn check_zap(request: &Event, receipt: &Event, expect: &ZapExpect, preimage_hex: &str) -> Result<Bolt11, String> {
     request.verify()?;
     receipt.verify()?;
     if request.kind != 9734 || receipt.kind != 9735 {
         return Err("not a zap request and receipt".to_string());
     }
-    if receipt.pubkey != zapper {
+    if receipt.pubkey != expect.zapper {
         return Err("the receipt is not from the recipient's zapper".to_string());
     }
     let description = receipt.tag("description").ok_or("the receipt has no description")?;
     let embedded: Event = serde_json::from_str(description).map_err(|_| "the receipt's description is not an event")?;
+    embedded.verify().map_err(|e| format!("the receipt's embedded request: {e}"))?;
     if embedded.id != request.id {
         return Err("the receipt is for another zap request".to_string());
     }
-    if request.tag("binst-ref") != Some(hex(binst_ref).as_str()) {
+    if !has_tag(request, "p", expect.recipient) || !has_tag(receipt, "p", expect.recipient) {
+        return Err("the zap is not to the step's recipient".to_string());
+    }
+    if request.tag("binst-ref") != Some(hex(expect.binst_ref).as_str()) {
         return Err("the zap request does not commit to this step".to_string());
     }
     let bolt11 = receipt.tag("bolt11").ok_or("the receipt has no invoice")?;
-    let expect = InvoiceExpect { description_hash: Some(sha256(description.as_bytes())), ..Default::default() };
-    let inv = check_bolt11_payment(bolt11, preimage_hex, &expect)?;
-    if let Some(amount) = request.tag("amount").and_then(|a| a.parse::<u64>().ok()) {
-        if inv.amount_msat != Some(amount) {
+    let invoice_expect = InvoiceExpect {
+        description_hash: Some(sha256(description.as_bytes())),
+        min_amount_msat: expect.min_amount_msat,
+        ..Default::default()
+    };
+    let inv = check_bolt11_payment(bolt11, preimage_hex, &invoice_expect)?;
+    if let Some(amount) = request.tag("amount") {
+        if amount.parse::<u64>().ok() != inv.amount_msat {
             return Err("the invoice amount differs from the zap request".to_string());
         }
     }
@@ -370,17 +393,54 @@ pub fn check_dleq_blind(mint_key: &str, b_: &str, c_: &str, e: &str, s: &str) ->
 /// DLEQ on a token proof passed between users (secret `x`, signature `C`,
 /// blinding factor `r`). Proves the mint signed this proof with key `A`;
 /// it does **not** prove the proof is unspent (that needs the mint, NUT-07).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn check_dleq_proof(mint_key: &str, secret: &str, c: &str, e: &str, s: &str, r: &str) -> Result<(), String> {
+    check_dleq_y(mint_key, &hash_to_curve(secret.as_bytes())?, c, e, s, r)
+}
+
+/// The same check from `Y = hash_to_curve(secret)` instead of the secret, so
+/// evidence can show a proof without making it spendable: spending needs the
+/// secret, which `Y` does not reveal.
+pub fn check_dleq_y(mint_key: &str, y: &ProjectivePoint, c: &str, e: &str, s: &str, r: &str) -> Result<(), String> {
     let a = point(mint_key)?;
     let r = scalar(r)?;
-    let y = hash_to_curve(secret.as_bytes())?;
     let c_ = point(c)? + a * r;
-    let b_ = y + ProjectivePoint::GENERATOR * r;
+    let b_ = *y + ProjectivePoint::GENERATOR * r;
     if dleq_holds(&a, &b_, &c_, &scalar(e)?, &scalar(s)?) {
         Ok(())
     } else {
         Err("the DLEQ proof does not hold".to_string())
     }
+}
+
+/// A NUT-10 well-known secret: `[kind, {nonce, data, tags}]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Nut10 {
+    pub kind: String,
+    pub data: String,
+    pub tags: Vec<Vec<String>>,
+}
+
+impl Nut10 {
+    /// The values of the first tag called `name`.
+    pub fn tag(&self, name: &str) -> Option<&[String]> {
+        self.tags.iter().find(|t| t.first().map(String::as_str) == Some(name)).map(|t| &t[1..])
+    }
+}
+
+pub fn parse_nut10(secret: &str) -> Result<Nut10, String> {
+    let bad = || "not a NUT-10 secret".to_string();
+    let v: serde_json::Value = serde_json::from_str(secret).map_err(|_| bad())?;
+    let [kind, body] = v.as_array().map(Vec::as_slice).ok_or_else(bad)? else { return Err(bad()) };
+    let tags = match body.get("tags") {
+        None => Vec::new(),
+        Some(t) => serde_json::from_value(t.clone()).map_err(|_| "NUT-10 tags must be lists of strings".to_string())?,
+    };
+    Ok(Nut10 {
+        kind: kind.as_str().ok_or_else(bad)?.to_string(),
+        data: body.get("data").and_then(|d| d.as_str()).ok_or_else(bad)?.to_string(),
+        tags,
+    })
 }
 
 // ── On-chain inclusion ───────────────────────────────────────────
@@ -412,7 +472,9 @@ pub fn merkle_root_from_branch(txid: &str, branch: &[String], pos: u64) -> Resul
 }
 
 /// Inclusion of `txid` in a block whose header has `merkle_root`. Proves the
-/// transaction confirmed, not that its outputs are unspent.
+/// transaction confirmed, not that its outputs are unspent. Used once the
+/// browser fetches the root from a testnet4 header itself.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn check_inclusion(txid: &str, branch: &[String], pos: u64, merkle_root: &str) -> Result<(), String> {
     if merkle_root_from_branch(txid, branch, pos)? != merkle_root.to_ascii_lowercase() {
         return Err("the transaction is not in that block".to_string());
@@ -426,6 +488,11 @@ pub fn check_inclusion(txid: &str, branch: &[String], pos: u64, merkle_root: &st
 pub fn check_payment_tx(raw_tx: &str, script_pubkey: &str, amount_sat: u64, binst_ref: &[u8; 32]) -> Result<(String, u32), String> {
     use bitcoin::consensus::deserialize;
     let tx: bitcoin::Transaction = deserialize(&unhex(raw_tx)?).map_err(|e| format!("not a transaction: {e}"))?;
+    // A 64-byte transaction (without witness) can pass as an inner Merkle
+    // node (CVE-2017-12842), so a branch could "prove" one that never existed.
+    if tx.base_size() == 64 {
+        return Err("64-byte transactions are refused".to_string());
+    }
     let want = unhex(script_pubkey)?;
     let vout = tx
         .output
@@ -445,9 +512,13 @@ pub fn check_payment_tx(raw_tx: &str, script_pubkey: &str, amount_sat: u64, bins
 /// The outcome of checking a step's evidence in the browser.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verdict {
-    /// The checks this browser can run passed; the text says what they prove.
+    /// The checks this browser can run passed, and they bind the evidence to
+    /// this step and its counterparty; the text says what they prove.
     Verified(String),
-    /// Nothing here can check it (an A or X step); the text says why.
+    /// The evidence is well formed and what can be checked passed, but
+    /// something the step depends on is not checked here (a role, a block
+    /// root, a mint keyset, a third party). The text says what is missing.
+    /// Never shown as ✓.
     Unchecked(String),
 }
 
@@ -474,14 +545,114 @@ fn param_u64(step: &crate::model::Step, name: &str) -> Option<u64> {
     step.params.get(name).and_then(|v| v.as_u64())
 }
 
+fn param_list<'a>(step: &'a crate::model::Step, name: &str) -> Vec<&'a str> {
+    step.params.get(name).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default()
+}
+
 fn event_of(v: &serde_json::Value) -> Result<Event, String> {
     serde_json::from_value(v.clone()).map_err(|_| "not a Nostr event".to_string())
 }
 
+fn names_step(event: &Event, instance: &str, step: u64) -> bool {
+    let wanted = ["binst".to_string(), instance.to_ascii_lowercase(), step.to_string()];
+    event.tags.iter().any(|t| t.len() >= 3 && t[..3] == wanted)
+}
+
+/// Why a role-bound check stops at Unchecked: roles are not resolved yet.
+fn role_note(step: &crate::model::Step, who: &str) -> String {
+    let role = ["signer_role", "voter_role", "recipient_role", "role"]
+        .iter()
+        .find_map(|r| param_str(step, r))
+        .or((!step.role.is_empty()).then_some(step.role.as_str()));
+    match role {
+        Some(role) => format!("Whether {who} holds the role {role} is not checked here yet, so any key would pass."),
+        None => format!("The step names no role, so {who} could be any key."),
+    }
+}
+
+/// The NUT-10 secret of a locked proof matches the step's lock.
+fn check_lock_secret(step: &crate::model::Step, secret: &str) -> Result<(), String> {
+    let s = parse_nut10(secret)?;
+    let contains_all = |tag: &str, want: &[&str], also: Option<&str>| {
+        let have: Vec<&str> = s.tag(tag).unwrap_or_default().iter().map(String::as_str).chain(also).collect();
+        want.iter().all(|w| have.contains(w))
+    };
+    match step.kind.as_str() {
+        "cashu.p2pk-lock@1" => {
+            if s.kind != "P2PK" {
+                return Err("the proof is not P2PK-locked".to_string());
+            }
+            if !contains_all("pubkeys", &param_list(step, "pubkeys"), Some(&s.data)) {
+                return Err("the proof is not locked to the step's pubkeys".to_string());
+            }
+            let n_sigs = s.tag("n_sigs").and_then(|v| v.first()).map_or(Ok(1), |n| n.parse::<u64>()).map_err(|_| "bad n_sigs")?;
+            if n_sigs != param_u64(step, "n_sigs").unwrap_or(1) {
+                return Err("the proof's n_sigs differs from the step".to_string());
+            }
+        }
+        "cashu.htlc-lock@1" => {
+            if s.kind != "HTLC" {
+                return Err("the proof is not HTLC-locked".to_string());
+            }
+            if Some(s.data.as_str()) != param_str(step, "hashlock") {
+                return Err("the proof is not locked to the step's hashlock".to_string());
+            }
+            // Without a pubkeys lock, anyone who sees the preimage can redeem.
+            let want = param_list(step, "pubkeys");
+            if want.is_empty() || !contains_all("pubkeys", &want, None) {
+                return Err("the HTLC is not locked to the step's pubkeys, so the preimage alone would redeem it".to_string());
+            }
+        }
+        _ => return Err("this step's proofs carry no lock".to_string()),
+    }
+    if let Some(lt) = param_u64(step, "locktime") {
+        if s.tag("locktime").and_then(|v| v.first()) != Some(&lt.to_string()) {
+            return Err("the proof's locktime differs from the step".to_string());
+        }
+    }
+    if !contains_all("refund", &param_list(step, "refund"), None) {
+        return Err("the proof's refund keys differ from the step".to_string());
+    }
+    Ok(())
+}
+
+/// Check Cashu proofs: each has a DLEQ against the key the evidence's keyset
+/// gives for its amount. Proofs come as `{amount, Y, C, dleq: {e, s, r}}`, or
+/// with `secret` instead of `Y` for locked proofs (whose secret is not
+/// spendable alone). Returns the total amount and whether every lock was seen.
+fn check_cashu_proofs(step: &crate::model::Step, proofs: &[serde_json::Value], keyset: &serde_json::Value, locked: bool) -> Result<(u64, bool), String> {
+    if proofs.is_empty() {
+        return Err("no proofs".to_string());
+    }
+    let (mut total, mut all_locks_seen) = (0u64, true);
+    for p in proofs {
+        let amount = p.get("amount").and_then(|v| v.as_u64()).ok_or("each proof needs \"amount\"")?;
+        let key = keyset.get(amount.to_string()).and_then(|v| v.as_str()).ok_or_else(|| format!("the keyset has no key for amount {amount}"))?;
+        let y = match p.get("secret").and_then(|v| v.as_str()) {
+            Some(secret) if locked => {
+                check_lock_secret(step, secret)?;
+                hash_to_curve(secret.as_bytes())?
+            }
+            Some(_) => {
+                return Err("evidence must not carry an unlocked proof's secret: with C it is spendable ecash. Publish Y = hash_to_curve(secret)".to_string())
+            }
+            None => {
+                all_locks_seen = false;
+                point(field(p, "Y")?)?
+            }
+        };
+        let dleq = p.get("dleq").ok_or("each proof needs \"dleq\"")?;
+        check_dleq_y(key, &y, field(p, "C")?, field(dleq, "e")?, field(dleq, "s")?, field(dleq, "r")?)?;
+        total = total.checked_add(amount).ok_or("amounts overflow")?;
+    }
+    Ok((total, all_locks_seen))
+}
+
 /// Check the evidence of one catalog step for `instance` at `index`. An
-/// `Err` means the evidence is wrong; `Unchecked` means it cannot be checked
-/// here. Roles are not resolved yet, so a signed event is checked for its
-/// signature, kind and `binst` tag, not for who holds the role.
+/// `Err` means the evidence is wrong. `Verified` is returned only when the
+/// evidence is bound to this step and to the counterparty the step pins;
+/// anything that depends on a role, a block root, a mint keyset or a third
+/// party comes back `Unchecked`, with what is missing.
 pub fn verify_step(step: &crate::model::Step, e: &serde_json::Value, instance: &str, index: u32) -> Result<Verdict, String> {
     use crate::steps::{binst_ref, CITREA_TESTNET};
     let payer = e.get("payer").and_then(|v| v.as_str());
@@ -492,28 +663,45 @@ pub fn verify_step(step: &crate::model::Step, e: &serde_json::Value, instance: &
             None => Ok(None),
         }
     };
-    let ok = |s: &str| Ok(Verdict::Verified(s.to_string()));
+    let payer_note = match payer {
+        Some(p) => format!(" The payer named in the commitment ({p}) is the payee's word, not checked against a role."),
+        None => String::new(),
+    };
+    let ok = |s: String| Ok(Verdict::Verified(s));
+    let unchecked = |s: String| Ok(Verdict::Unchecked(s));
     match step.kind.as_str() {
         "ln.bolt11-pay@1" | "nostr.nwc-pay@1" => {
-            let expect = InvoiceExpect { payee: payee()?, min_amount_msat: param_u64(step, "amount_msat"), description_hash: Some(reference) };
+            let payee = payee()?.ok_or("the step has no payee_node_id")?;
+            let expect = InvoiceExpect { payee: Some(payee), min_amount_msat: param_u64(step, "amount_msat"), description_hash: Some(reference) };
             check_bolt11_payment(field(e, "bolt11")?, field(e, "preimage")?, &expect)?;
-            ok("The payee signed the invoice, it commits to this step, and the preimage proves it was paid.")
+            ok(format!("The step's payee signed an invoice that commits to this step, and the preimage proves it was paid.{payer_note}"))
         }
         "ln.lnurl-pay@1" | "cashu.melt@1" | "fedimint.ln-pay@1" | "cashu.mint@1" => {
             let expect = InvoiceExpect { min_amount_msat: param_u64(step, "amount_msat"), ..Default::default() };
             check_bolt11_payment(field(e, "bolt11")?, field(e, "preimage")?, &expect)?;
-            ok("The invoice was paid (signature and preimage check). Its link to this step is not in the invoice.")
+            unchecked("Payment proven, link to step not proven: an invoice was paid (payee signature and preimage), but nothing in it commits to this step or payee, so any paid invoice would pass.".to_string())
         }
         "ln.preimage-reveal@1" => {
             check_preimage(field(e, "preimage")?, param_str(step, "payment_hash").ok_or("the step has no payment_hash")?)?;
-            ok("The preimage hashes to the step's payment hash.")
+            ok("The preimage hashes to the step's payment hash.".to_string())
         }
         "ln.hold-invoice@1" => {
             let inv = decode_bolt11(field(e, "bolt11")?)?;
+            if inv.network == LnNetwork::Mainnet {
+                return Err("mainnet invoices are not accepted: BINST runs on test networks".to_string());
+            }
             if Some(hex(&inv.payment_hash).as_str()) != param_str(step, "payment_hash") {
                 return Err("the hold invoice is not for the step's payment hash".to_string());
             }
-            ok("The invoice locks the step's hash. That the payment is held is the payee's word.")
+            if inv.payee != payee()?.ok_or("the step has no payee_node_id")? {
+                return Err("the hold invoice is not from the step's payee".to_string());
+            }
+            if let Some(min) = param_u64(step, "amount_msat") {
+                if inv.amount_msat.is_none_or(|a| a < min) {
+                    return Err("the invoice amount is below what the step requires".to_string());
+                }
+            }
+            unchecked("The step's payee issued an invoice locked to the step's hash. That the payment is held is the payee's attestation, not checked here.".to_string())
         }
         "ln.lnurl-auth@1" => {
             use k256::ecdsa::signature::hazmat::PrehashVerifier;
@@ -521,15 +709,15 @@ pub fn verify_step(step: &crate::model::Step, e: &serde_json::Value, instance: &
             if k1 != hex(&reference) {
                 return Err("k1 is not this step's challenge".to_string());
             }
-            let key = VerifyingKey::from_sec1_bytes(&unhex(field(e, "key")?)?).map_err(|_| "bad linking key")?;
-            if let Some(want) = param_str(step, "linking_key") {
-                if want != field(e, "key")? {
-                    return Err("not the registered linking key".to_string());
-                }
-            }
+            let key_hex = field(e, "key")?;
+            let key = VerifyingKey::from_sec1_bytes(&unhex(key_hex)?).map_err(|_| "bad linking key")?;
             let sig = Signature::from_der(&unhex(field(e, "sig")?)?).map_err(|_| "bad DER signature")?;
             key.verify_prehash(&unhex32(k1)?, &sig).map_err(|_| "the signature does not verify")?;
-            ok("The linking key signed this step's challenge.")
+            match param_str(step, "linking_key") {
+                Some(want) if want == key_hex => ok("The step's linking key signed this step's challenge.".to_string()),
+                Some(_) => Err("not the step's linking key".to_string()),
+                None => unchecked("A key signed this step's challenge, but the step names no linking key, so any key would pass.".to_string()),
+            }
         }
         "nostr.event-sign@1" | "nostr.label@1" | "nostr.badge-award@1" | "nostr.poll@1" | "nostr.member-list@1" => {
             let ev = event_of(e.get("event").ok_or("evidence needs \"event\"")?)?;
@@ -537,7 +725,9 @@ pub fn verify_step(step: &crate::model::Step, e: &serde_json::Value, instance: &
                 "nostr.label@1" => 1985,
                 "nostr.badge-award@1" => 8,
                 "nostr.poll@1" => 1068,
-                _ => param_u64(step, "kind").map(|k| k as u32).unwrap_or(ev.kind),
+                "nostr.member-list@1" if param_str(step, "list") == Some("nip29") => 39002,
+                "nostr.member-list@1" => 30000,
+                _ => param_u64(step, "kind").ok_or("the step has no kind")? as u32,
             };
             check_event_step(&ev, kind, std::slice::from_ref(&ev.pubkey), instance, index)?;
             if step.kind == "nostr.label@1" {
@@ -546,47 +736,113 @@ pub fn verify_step(step: &crate::model::Step, e: &serde_json::Value, instance: &
                     return Err(format!("the label is not binst/{label}"));
                 }
             }
-            ok("The event is signed by its author and names this step. Whether the author holds the role is not checked here.")
+            unchecked(format!("The event is signed by {} and names this step. {}", short(&ev.pubkey), role_note(step, "its author")))
         }
         "nostr.threshold-sign@1" => {
-            let events: Vec<Event> =
+            let k = param_u64(step, "k").ok_or("the step has no k")? as usize;
+            let kind = param_u64(step, "kind").unwrap_or(7) as u32;
+            let proposal = event_of(e.get("proposal").ok_or("evidence needs the \"proposal\" event")?)?;
+            proposal.verify().map_err(|err| format!("the proposal: {err}"))?;
+            if let Some(ps) = param_u64(step, "proposal_step") {
+                if !names_step(&proposal, instance, ps) {
+                    return Err(format!("the proposal does not name step {ps} of this instance"));
+                }
+            }
+            let votes: Vec<Event> =
                 e.get("events").and_then(|v| v.as_array()).ok_or("evidence needs \"events\"")?.iter().map(event_of).collect::<Result<_, _>>()?;
-            let k = param_u64(step, "k").unwrap_or(1) as usize;
-            let kind = events.first().map(|ev| ev.kind).ok_or("no events")?;
-            let signers: Vec<String> = events.iter().map(|ev| ev.pubkey.clone()).collect();
-            let counted = check_threshold(&events, k, kind, &signers, instance, index)?;
-            Ok(Verdict::Verified(format!("{} distinct keys signed this step. Whether they hold the role is not checked here.", counted.len())))
+            if let Some(v) = votes.iter().find(|v| !has_tag(v, "e", &proposal.id)) {
+                return Err(format!("vote {} is not on the proposal", short(&v.id)));
+            }
+            // Roles are not resolved, so the allowed signers are the voters
+            // themselves: the count is of distinct keys, not of board members.
+            let voters: Vec<String> = votes.iter().map(|v| v.pubkey.clone()).collect();
+            let counted = check_threshold(&votes, k, kind, &voters, instance, index)?;
+            unchecked(format!(
+                "{} distinct keys signed kind-{kind} votes on proposal {} for this step. {}",
+                counted.len(),
+                short(&proposal.id),
+                role_note(step, "they")
+            ))
         }
         "nostr.zap@1" => {
-            let zapper = param_str(step, "zapper_pubkey").ok_or("the step has no zapper_pubkey")?;
+            let expect = ZapExpect {
+                zapper: param_str(step, "zapper_pubkey").ok_or("the step has no zapper_pubkey")?,
+                recipient: param_str(step, "recipient_pubkey").ok_or("the step has no recipient_pubkey")?,
+                min_amount_msat: Some(param_u64(step, "amount_msat").ok_or("the step has no amount_msat")?),
+                binst_ref: &reference,
+            };
             check_zap(
                 &event_of(e.get("zap_request").ok_or("evidence needs \"zap_request\"")?)?,
                 &event_of(e.get("zap_receipt").ok_or("evidence needs \"zap_receipt\"")?)?,
-                zapper,
+                &expect,
                 field(e, "preimage")?,
-                &reference,
             )?;
-            ok("Request and receipt are signed, the invoice commits to the request, the request to this step, and the preimage proves payment.")
+            ok(format!(
+                "The recipient's zapper receipted a zap to the step's recipient for at least the step's amount; the request commits to this step and the preimage proves payment.{payer_note}"
+            ))
         }
-        "cashu.send@1" | "cashu.p2pk-lock@1" | "cashu.htlc-lock@1" | "nostr.nutzap@1" => {
-            if step.kind == "nostr.nutzap@1" {
-                let ev = event_of(e.get("event").ok_or("evidence needs \"event\"")?)?;
-                ev.verify()?;
-                if ev.kind != 9321 {
-                    return Err("not a nutzap (kind 9321)".to_string());
+        "cashu.send@1" | "cashu.p2pk-lock@1" | "cashu.htlc-lock@1" => {
+            let locked = step.kind != "cashu.send@1";
+            let proofs = e.get("proofs").and_then(|v| v.as_array()).ok_or("evidence needs \"proofs\"")?;
+            let keyset = e.get("keyset").ok_or("evidence needs the mint's \"keyset\" (amount → key)")?;
+            let (total, locks_seen) = check_cashu_proofs(step, proofs, keyset, locked)?;
+            if let Some(want) = param_u64(step, "amount") {
+                if total < want {
+                    return Err(format!("the proofs add up to {total}, less than the step's {want}"));
                 }
             }
-            let proofs = e.get("dleq").and_then(|v| v.as_array()).ok_or("evidence needs \"dleq\" proofs")?;
+            let lock = match (locked, locks_seen) {
+                (false, _) => "",
+                (true, true) => " Each proof's NUT-10 secret matches the step's lock.",
+                (true, false) => " The lock is not checked: the secrets are not disclosed yet (disclose them only after redemption).",
+            };
+            unchecked(format!(
+                "{} proof(s) worth {total} carry a valid DLEQ against the keyset the evidence gives.{lock} That keyset is not yet checked against the mint at {}, and only the mint can say whether the proofs are spent.",
+                proofs.len(),
+                param_str(step, "mint_url").unwrap_or("the step's mint")
+            ))
+        }
+        "nostr.nutzap@1" => {
+            let ev = event_of(e.get("event").ok_or("evidence needs \"event\"")?)?;
+            ev.verify()?;
+            if ev.kind != 9321 {
+                return Err("not a nutzap (kind 9321)".to_string());
+            }
+            if !names_step(&ev, instance, index as u64) {
+                return Err("the nutzap does not name this instance and step".to_string());
+            }
+            // NIP-61: the proofs are the event's own `proof` tags, P2PK-locked
+            // to the recipient, so publishing them is safe.
+            let proofs: Vec<serde_json::Value> = ev
+                .tags
+                .iter()
+                .filter(|t| t.first().map(String::as_str) == Some("proof"))
+                .map(|t| t.get(1).and_then(|j| serde_json::from_str(j).ok()).ok_or("a proof tag is not JSON"))
+                .collect::<Result<_, _>>()?;
+            let keyset = e.get("keyset").ok_or("evidence needs the mint's \"keyset\" (amount → key)")?;
+            let mut total = 0u64;
+            for p in &proofs {
+                let secret = field(p, "secret")?;
+                if parse_nut10(secret)?.kind != "P2PK" {
+                    return Err("a nutzap proof is not P2PK-locked".to_string());
+                }
+                let amount = p.get("amount").and_then(|v| v.as_u64()).ok_or("each proof needs \"amount\"")?;
+                let key = keyset.get(amount.to_string()).and_then(|v| v.as_str()).ok_or_else(|| format!("the keyset has no key for amount {amount}"))?;
+                let dleq = p.get("dleq").ok_or("NIP-61 requires a DLEQ on each proof")?;
+                check_dleq_y(key, &hash_to_curve(secret.as_bytes())?, field(p, "C")?, field(dleq, "e")?, field(dleq, "s")?, field(dleq, "r")?)?;
+                total = total.checked_add(amount).ok_or("amounts overflow")?;
+            }
             if proofs.is_empty() {
-                return Err("no DLEQ proofs".to_string());
+                return Err("the nutzap carries no proofs".to_string());
             }
-            for p in proofs {
-                check_dleq_proof(field(p, "mint_key")?, field(p, "secret")?, field(p, "C")?, field(p, "e")?, field(p, "s")?, field(p, "r")?)?;
+            if total < param_u64(step, "amount").unwrap_or(0) {
+                return Err(format!("the nutzap is worth {total}, less than the step's amount"));
             }
-            Ok(Verdict::Verified(format!(
-                "{} proof(s) carry a valid mint signature (DLEQ). Whether they are spent only the mint can say.",
-                proofs.len()
-            )))
+            unchecked(format!(
+                "A signed nutzap for this step carries {} P2PK-locked proof(s) worth {total} with valid DLEQs against the keyset the evidence gives. The keyset is not checked against the mint, the lock key is not checked against the recipient's kind 10019, and {}",
+                proofs.len(),
+                role_note(step, "the recipient").to_lowercase()
+            ))
         }
         "btc.pay@1" => {
             let spk = param_str(step, "script_pubkey").ok_or("the step has no script_pubkey")?;
@@ -597,24 +853,52 @@ pub fn verify_step(step: &crate::model::Step, e: &serde_json::Value, instance: &
                 .and_then(|v| v.as_array())
                 .ok_or("evidence needs \"merkle\"")?
                 .iter()
-                .filter_map(|h| h.as_str().map(str::to_string))
-                .collect();
+                .map(|h| h.as_str().map(str::to_string).ok_or("Merkle hashes are hex strings"))
+                .collect::<Result<_, _>>()?;
+            // An empty branch makes the txid its own root: only a block with
+            // the coinbase alone looks like that, and a payment is not a coinbase.
+            if branch.is_empty() {
+                return Err("an empty Merkle branch cannot prove a payment".to_string());
+            }
             let pos = e.get("pos").and_then(|v| v.as_u64()).ok_or("evidence needs \"pos\"")?;
-            check_inclusion(&txid, &branch, pos, field(e, "merkle_root")?)?;
-            ok("The transaction pays the step and commits to it, and its Merkle branch reaches the given block root. The root is not yet checked against testnet4 here.")
+            let root = merkle_root_from_branch(&txid, &branch, pos)?;
+            if let Some(given) = e.get("merkle_root").and_then(|v| v.as_str()) {
+                if given.to_ascii_lowercase() != root {
+                    return Err("the Merkle branch does not reach the given root".to_string());
+                }
+            }
+            unchecked(format!(
+                "The transaction pays the step and commits to it, and its Merkle branch folds to root {}. That root is not yet checked against a testnet4 block header, so inclusion is not proven.",
+                short(&root)
+            ))
         }
         "btc.bip322-sign@1" => {
-            crate::bip322::verify(field(e, "address")?, field(e, "message")?, field(e, "signature")?)?;
-            ok("The address signed the message (BIP-322).")
+            let message = crate::steps::bip322_step_message(CITREA_TESTNET, instance, index, param_str(step, "message"));
+            if e.get("message").and_then(|v| v.as_str()).is_some_and(|m| m != message) {
+                return Err("the signed message is not this step's message".to_string());
+            }
+            let address = field(e, "address")?;
+            if !address.to_ascii_lowercase().starts_with("tb1p") {
+                return Err("the address must be a testnet Taproot address (tb1p…)".to_string());
+            }
+            crate::bip322::verify(address, &message, field(e, "signature")?)?;
+            unchecked(format!("{} signed this step's message (BIP-322). {}", short(address), role_note(step, "that address")))
         }
         kind => {
             let level = crate::steps::catalog().get(kind).map(|t| (t.verify, t.trust.clone()));
             Ok(Verdict::Unchecked(match level {
+                Some((crate::steps::Verify::C, trust)) => {
+                    format!("Contract-verifiable once the R8 verifier exists; this browser does not check it yet. It rests on: {trust}.")
+                }
                 Some((v, trust)) => format!("{}. It rests on: {trust}.", v.label()),
                 None => "Not a catalog step type this app knows.".to_string(),
             }))
         }
     }
+}
+
+fn short(s: &str) -> String {
+    if s.len() > 16 { format!("{}…{}", &s[..8], &s[s.len() - 6..]) } else { s.to_string() }
 }
 
 #[cfg(test)]
@@ -842,23 +1126,6 @@ mod tests {
         assert!(check_threshold(&[votes[0].clone(), outsider], 2, 1, &board, "0xabc", 3).is_err());
     }
 
-    #[test]
-    fn zap_checks_signatures_link_and_commitment() {
-        let reference = [5u8; 32];
-        let request = signed(9734, vec![vec!["binst-ref".into(), hex(&reference)], vec!["amount".into(), "2000000000".into()]], "", 1);
-        let description = serde_json::to_string(&request).unwrap();
-        let receipt = signed(9735, vec![vec!["description".into(), description], vec!["bolt11".into(), TESTNET_HASHED.into()]], "", 2);
-        let zapper = receipt.pubkey.clone();
-        // Signatures, link and commitment pass; the spec invoice's description
-        // hash is not this request's, so the invoice check refuses it.
-        let err = check_zap(&request, &receipt, &zapper, &"00".repeat(32), &reference).unwrap_err();
-        assert!(err.contains("commit"), "{err}");
-        assert!(check_zap(&request, &receipt, &"00".repeat(32), &"00".repeat(32), &reference).unwrap_err().contains("zapper"));
-        assert!(check_zap(&request, &receipt, &zapper, &"00".repeat(32), &[6; 32]).unwrap_err().contains("commit to this step"));
-        let other = signed(9734, vec![], "", 3);
-        assert!(check_zap(&other, &receipt, &zapper, &"00".repeat(32), &reference).unwrap_err().contains("another zap"));
-    }
-
     fn catalog_step(kind: &str, params: serde_json::Value) -> crate::model::Step {
         let mut step = crate::model::Step::plain("example-step", "approval");
         step.kind = kind.into();
@@ -881,33 +1148,386 @@ mod tests {
     }
 
     #[test]
-    fn verify_step_label_and_threshold() {
+    fn verify_step_label_and_role_bound_events_are_unchecked() {
         let label = catalog_step("nostr.label@1", serde_json::json!({ "signer_role": "example-treasurer", "label": "dues-paid" }));
         let tags = vec![step_tag("0xabc", 1), vec!["L".into(), "binst".into()], vec!["l".into(), "dues-paid".into(), "binst".into()]];
         let ev = signed(1985, tags, "", 4);
         let e = serde_json::json!({ "event": ev });
-        assert!(matches!(verify_step(&label, &e, "0xabc", 1), Ok(Verdict::Verified(_))));
+        // Any key can sign a label, so without role resolution it is not ✓.
+        match verify_step(&label, &e, "0xabc", 1) {
+            Ok(Verdict::Unchecked(t)) => assert!(t.contains("example-treasurer"), "{t}"),
+            other => panic!("{other:?}"),
+        }
         assert!(verify_step(&label, &e, "0xabc", 2).is_err());
+    }
 
-        let vote = catalog_step("nostr.threshold-sign@1", serde_json::json!({ "k": 2, "signer_role": "example-board-member" }));
-        let events: Vec<Event> = (1..=2).map(|k| signed(1, vec![step_tag("0xabc", 3)], "approve", k)).collect();
-        assert!(matches!(verify_step(&vote, &serde_json::json!({ "events": events }), "0xabc", 3), Ok(Verdict::Verified(_))));
-        let one = vec![events[0].clone()];
-        assert!(verify_step(&vote, &serde_json::json!({ "events": one }), "0xabc", 3).is_err());
+    fn board_vote(k: u64) -> crate::model::Step {
+        catalog_step("nostr.threshold-sign@1", serde_json::json!({ "k": k, "signer_role": "example-board-member", "kind": 7, "proposal_step": 0 }))
+    }
+
+    fn proposal() -> Event {
+        signed(1, vec![step_tag("0xabc", 0)], "Approve the 2027 budget", 1)
+    }
+
+    fn vote(proposal: &Event, secret: u8) -> Event {
+        signed(7, vec![step_tag("0xabc", 1), vec!["e".into(), proposal.id.clone()]], "+", secret)
     }
 
     #[test]
-    fn verify_step_dleq() {
-        let step = catalog_step("cashu.send@1", serde_json::json!({}));
-        let proof = serde_json::json!({
-            "mint_key": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
-            "secret": "daf4dd00a2b68a0858a80450f52c8a7d2ccf87d375e43e216e0c571f089f63e9", // pragma: allowlist secret
-            "C": "024369d2d22a80ecf78f3937da9d5f30c1b9f74f0c32684d583cca0fa6a61cdcfc",
-            "e": "b31e58ac6527f34975ffab13e70a48b6d2b0d35abc4b03f0151f09ee1a9763d4",
-            "s": "8fbae004c59e754d71df67e392b6ae4e29293113ddc2ec86592a0431d16306d8",
-            "r": "a6d13fcd7a18442e6076f5e1e7c887ad5de40a019824bdfa9fe740d302e8d861"
+    fn threshold_vote_needs_the_proposal_and_never_shows_verified() {
+        let p = proposal();
+        let votes = vec![vote(&p, 2), vote(&p, 3)];
+        let e = serde_json::json!({ "proposal": p, "events": votes });
+        assert!(matches!(verify_step(&board_vote(2), &e, "0xabc", 1), Ok(Verdict::Unchecked(_))));
+        // Too few votes.
+        let one = serde_json::json!({ "proposal": p, "events": [votes[0]] });
+        assert!(verify_step(&board_vote(2), &one, "0xabc", 1).unwrap_err().contains("1 of 2"));
+        // A vote that is not on the proposal.
+        let stray = signed(7, vec![step_tag("0xabc", 1)], "+", 5);
+        let e = serde_json::json!({ "proposal": p, "events": [votes[0], stray] });
+        assert!(verify_step(&board_vote(2), &e, "0xabc", 1).unwrap_err().contains("not on the proposal"));
+        // The vote kind is pinned: kind-1 votes do not count.
+        let kind1: Vec<Event> = (2..=3).map(|k| signed(1, vec![step_tag("0xabc", 1), vec!["e".into(), p.id.clone()]], "+", k)).collect();
+        assert!(verify_step(&board_vote(2), &serde_json::json!({ "proposal": p, "events": kind1 }), "0xabc", 1).is_err());
+        // A proposal for another step is refused.
+        let other = signed(1, vec![step_tag("0xabc", 5)], "x", 1);
+        let e = serde_json::json!({ "proposal": other, "events": [vote(&other, 2), vote(&other, 3)] });
+        assert!(verify_step(&board_vote(2), &e, "0xabc", 1).unwrap_err().contains("step 0"));
+    }
+
+    #[test]
+    fn outsider_keys_never_pass_a_board_vote_as_verified() {
+        // Two throwaway keys that are not on the board: the signatures are
+        // valid, so this is not an error, but it must not show as ✓.
+        let p = proposal();
+        let e = serde_json::json!({ "proposal": p, "events": [vote(&p, 0x41), vote(&p, 0x42)] });
+        match verify_step(&board_vote(2), &e, "0xabc", 1) {
+            Ok(Verdict::Unchecked(t)) => assert!(t.contains("not checked"), "{t}"),
+            other => panic!("an outsider vote must not verify: {other:?}"),
+        }
+    }
+
+    // ── Invoices made here, signed with a throwaway node key ──
+
+    fn bytes_to_fes(bytes: &[u8]) -> Vec<u8> {
+        let (mut out, mut acc, mut bits) = (Vec::new(), 0u32, 0u32);
+        for &b in bytes {
+            acc = (acc << 8) | b as u32;
+            bits += 8;
+            while bits >= 5 {
+                bits -= 5;
+                out.push(((acc >> bits) & 31) as u8);
+            }
+        }
+        if bits > 0 {
+            out.push(((acc << (5 - bits)) & 31) as u8);
+        }
+        out
+    }
+
+    fn tagged(tag: u8, fes: Vec<u8>) -> Vec<u8> {
+        [vec![tag, (fes.len() / 32) as u8, (fes.len() % 32) as u8], fes].concat()
+    }
+
+    /// A signed BOLT11 invoice: `hrp` like `lntbs10u`, the payment hash and
+    /// an optional description hash, signed by node key `[key; 32]`.
+    fn make_invoice(hrp: &str, payment_hash: [u8; 32], description_hash: Option<[u8; 32]>, key: u8) -> (String, [u8; 33]) {
+        use bitcoin::bech32::{primitives::iter::Fe32IterExt, Hrp};
+        let ts = 1_700_000_000u64;
+        let mut body: Vec<u8> = (0..7).rev().map(|i| ((ts >> (5 * i)) & 31) as u8).collect();
+        body.extend(tagged(1, bytes_to_fes(&payment_hash)));
+        if let Some(h) = description_hash {
+            body.extend(tagged(23, bytes_to_fes(&h)));
+        }
+        let mut signed_bytes = hrp.as_bytes().to_vec();
+        signed_bytes.extend(fe_to_bytes(&body));
+        let sk = k256::ecdsa::SigningKey::from_slice(&[key; 32]).unwrap();
+        let (sig, recid) = sk.sign_prehash_recoverable(&sha256(&signed_bytes)).unwrap();
+        let mut sig_bytes = sig.to_bytes().to_vec();
+        sig_bytes.push(recid.to_byte());
+        body.extend(bytes_to_fes(&sig_bytes));
+        let invoice: String = body
+            .into_iter()
+            .map(|f| Fe32::try_from(f).unwrap())
+            .with_checksum::<Bech32>(&Hrp::parse(hrp).unwrap())
+            .chars()
+            .collect();
+        let node: [u8; 33] = sk.verifying_key().to_encoded_point(true).as_bytes().try_into().unwrap();
+        (invoice, node)
+    }
+
+    const PREIMAGE: [u8; 32] = [7; 32];
+
+    #[test]
+    fn made_invoices_decode() {
+        let (inv, node) = make_invoice("lntbs10u", sha256(&PREIMAGE), Some([3; 32]), 9);
+        let d = decode_bolt11(&inv).unwrap();
+        assert_eq!(d.network, LnNetwork::Signet);
+        assert_eq!(d.amount_msat, Some(1_000_000));
+        assert_eq!(d.payee, node);
+        assert_eq!(d.description_hash, Some([3; 32]));
+    }
+
+    #[test]
+    fn bolt11_pay_verifies_only_when_bound_to_step_and_payee() {
+        let reference = crate::steps::binst_ref(crate::steps::CITREA_TESTNET, "0xabc", 2, None);
+        let (inv, node) = make_invoice("lntbs10u", sha256(&PREIMAGE), Some(reference), 9);
+        let step = catalog_step("ln.bolt11-pay@1", serde_json::json!({ "amount_msat": 1_000_000, "payee_node_id": hex(&node) }));
+        let e = serde_json::json!({ "bolt11": inv, "preimage": hex(&PREIMAGE) });
+        assert!(matches!(verify_step(&step, &e, "0xabc", 2), Ok(Verdict::Verified(_))));
+        // The same payment does not serve another step.
+        assert!(verify_step(&step, &e, "0xabc", 3).unwrap_err().contains("commit"));
+        // An unbound payment (lnurl-pay) is proven but not linked.
+        let lnurl = catalog_step("ln.lnurl-pay@1", serde_json::json!({ "lightning_address": "a@b.c", "amount_msat": 1_000 }));
+        match verify_step(&lnurl, &e, "0xabc", 3) {
+            Ok(Verdict::Unchecked(t)) => assert!(t.starts_with("Payment proven, link to step not proven"), "{t}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn hold_invoice_pins_payee_and_refuses_mainnet() {
+        let hash = sha256(&PREIMAGE);
+        let (inv, node) = make_invoice("lntbs10u", hash, None, 9);
+        let step = catalog_step("ln.hold-invoice@1", serde_json::json!({ "payee_node_id": hex(&node), "amount_msat": 1_000_000, "payment_hash": hex(&hash) }));
+        assert!(matches!(verify_step(&step, &serde_json::json!({ "bolt11": inv }), "0x1", 0), Ok(Verdict::Unchecked(_))));
+        let (other, _) = make_invoice("lntbs10u", hash, None, 8);
+        assert!(verify_step(&step, &serde_json::json!({ "bolt11": other }), "0x1", 0).unwrap_err().contains("payee"));
+        let (main, _) = make_invoice("lnbc10u", hash, None, 9);
+        assert!(verify_step(&step, &serde_json::json!({ "bolt11": main }), "0x1", 0).unwrap_err().contains("mainnet"));
+    }
+
+    fn xonly(secret: u8) -> String {
+        signed(1, vec![], "", secret).pubkey
+    }
+
+    /// A zap for one step: request by key 1 to `recipient`, receipt by
+    /// zapper key 2, invoice from node key 9.
+    fn zap(recipient: &str, msat_hrp: &str, amount_msat: u64, reference: [u8; 32]) -> serde_json::Value {
+        let request = signed(
+            9734,
+            vec![vec!["p".into(), recipient.into()], vec!["binst-ref".into(), hex(&reference)], vec!["amount".into(), amount_msat.to_string()]],
+            "",
+            1,
+        );
+        let description = serde_json::to_string(&request).unwrap();
+        let (inv, _) = make_invoice(msat_hrp, sha256(&PREIMAGE), Some(sha256(description.as_bytes())), 9);
+        let receipt = signed(9735, vec![vec!["p".into(), recipient.into()], vec!["bolt11".into(), inv], vec!["description".into(), description]], "", 2);
+        serde_json::json!({ "zap_request": request, "zap_receipt": receipt, "preimage": hex(&PREIMAGE) })
+    }
+
+    #[test]
+    fn zap_with_real_invoice_and_preimage() {
+        let reference = crate::steps::binst_ref(crate::steps::CITREA_TESTNET, "0xabc", 2, None);
+        let step = catalog_step(
+            "nostr.zap@1",
+            serde_json::json!({ "lightning_address": "t@x.ts.net", "zapper_pubkey": xonly(2), "recipient_pubkey": xonly(3), "amount_msat": 1_000_000 }),
+        );
+        let good = zap(&xonly(3), "lntbs10u", 1_000_000, reference);
+        assert!(matches!(verify_step(&step, &good, "0xabc", 2), Ok(Verdict::Verified(_))));
+        // A 1-msat zap does not pay a 1,000-sat step.
+        let tiny = zap(&xonly(3), "lntbs10p", 1, reference);
+        assert!(verify_step(&step, &tiny, "0xabc", 2).unwrap_err().contains("below"));
+        // A zap to someone else does not count.
+        let elsewhere = zap(&xonly(4), "lntbs10u", 1_000_000, reference);
+        assert!(verify_step(&step, &elsewhere, "0xabc", 2).unwrap_err().contains("recipient"));
+        // Another step's zap does not count.
+        assert!(verify_step(&step, &good, "0xabc", 3).unwrap_err().contains("commit to this step"));
+        // Another zapper's receipt does not count.
+        let mut wrong_zapper = step.clone();
+        wrong_zapper.params.insert("zapper_pubkey".into(), xonly(5).into());
+        assert!(verify_step(&wrong_zapper, &good, "0xabc", 2).unwrap_err().contains("zapper"));
+    }
+
+    #[test]
+    fn btc_pay_never_verifies_without_a_fetched_root_and_refuses_an_empty_branch() {
+        use bitcoin::{absolute::LockTime, transaction::Version, Amount, ScriptBuf, Transaction, TxOut};
+        let reference = crate::steps::binst_ref(crate::steps::CITREA_TESTNET, "0xabc", 0, None);
+        let pay = ScriptBuf::from_bytes(unhex("0014751e76e8199196d454941c45d1b3a323f1433bd6").unwrap());
+        let commit = ScriptBuf::from_bytes([&[0x6a, 0x20][..], &reference].concat());
+        let tx = Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![],
+            output: vec![TxOut { value: Amount::from_sat(5_000), script_pubkey: pay.clone() }, TxOut { value: Amount::ZERO, script_pubkey: commit }],
+        };
+        let txid = tx.compute_txid().to_string();
+        let step = catalog_step("btc.pay@1", serde_json::json!({ "script_pubkey": hex(pay.as_bytes()), "amount_sat": 5_000 }));
+        let raw = hex(&bitcoin::consensus::serialize(&tx));
+        // The review's forgery: no branch, position 0, root = txid.
+        let forged = serde_json::json!({ "raw_tx": raw, "merkle": [], "pos": 0, "merkle_root": txid });
+        assert!(verify_step(&step, &forged, "0xabc", 0).unwrap_err().contains("empty Merkle branch"));
+        // A real-looking branch still stops at Unchecked: the root is not fetched.
+        let branch = serde_json::json!({ "raw_tx": raw, "merkle": [B100K_TXIDS[0]], "pos": 1 });
+        assert!(matches!(verify_step(&step, &branch, "0xabc", 0), Ok(Verdict::Unchecked(_))));
+    }
+
+    #[test]
+    fn sixty_four_byte_transactions_are_refused() {
+        use bitcoin::{absolute::LockTime, transaction::Version, Amount, ScriptBuf, Transaction, TxOut};
+        // 4 + 1 + 1 + (8 + 1 + 45) + 4 = 64 bytes without witness.
+        let tx = Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![],
+            output: vec![TxOut { value: Amount::from_sat(1), script_pubkey: ScriptBuf::from_bytes(vec![0x51; 45]) }],
+        };
+        assert_eq!(tx.base_size(), 64);
+        let raw = hex(&bitcoin::consensus::serialize(&tx));
+        assert!(check_payment_tx(&raw, "51", 1, &[0; 32]).unwrap_err().contains("64-byte"));
+    }
+
+    fn bip322_sign(secret: u8, message: &str) -> (String, String) {
+        use bitcoin::base64::{engine::general_purpose::STANDARD, Engine};
+        use bitcoin::key::TapTweak;
+        use bitcoin::secp256k1::{Keypair, Message, Secp256k1};
+        let secp = Secp256k1::new();
+        let kp = Keypair::from_seckey_slice(&secp, &[secret; 32]).unwrap();
+        let address = bitcoin::Address::p2tr(&secp, kp.x_only_public_key().0, None, bitcoin::KnownHrp::Testnets).to_string();
+        let output_key = crate::bip322::taproot_output_key(&address).unwrap();
+        let digest = crate::bip322::sighash(&output_key, message.as_bytes(), 0);
+        let sig = secp.sign_schnorr_no_aux_rand(&Message::from_digest(digest), &kp.tap_tweak(&secp, None).to_keypair());
+        (address, STANDARD.encode([&[0x01, 0x40][..], sig.as_ref()].concat()))
+    }
+
+    #[test]
+    fn bip322_is_bound_to_the_step_message() {
+        let step = catalog_step("btc.bip322-sign@1", serde_json::json!({ "signer_role": "example-holder", "message": "I hold the institution" }));
+        let message = crate::steps::bip322_step_message(crate::steps::CITREA_TESTNET, "0xabc", 2, Some("I hold the institution"));
+        let (address, sig) = bip322_sign(3, &message);
+        let good = serde_json::json!({ "address": address, "signature": sig });
+        match verify_step(&step, &good, "0xabc", 2) {
+            Ok(Verdict::Unchecked(t)) => assert!(t.contains("example-holder"), "{t}"),
+            other => panic!("{other:?}"),
+        }
+        // The same signature does not serve another step.
+        assert!(verify_step(&step, &good, "0xabc", 3).is_err());
+        // A signature over another message fails, whatever the evidence claims.
+        let (address, sig) = bip322_sign(3, "Hello World");
+        assert!(verify_step(&step, &serde_json::json!({ "address": address, "signature": sig }), "0xabc", 2).is_err());
+        let claimed = serde_json::json!({ "address": address, "message": "Hello World", "signature": sig });
+        assert!(verify_step(&step, &claimed, "0xabc", 2).unwrap_err().contains("not this step's message"));
+        // The spec vector (mainnet, "Hello World") is refused.
+        let vector = serde_json::json!({
+            "address": "bc1ppv609nr0vr25u07u95waq5lucwfm6tde4nydujnu8npg4q75mr5sxq8lt3",
+            "signature": "AUHd69PrJQEv+oKTfZ8l+WROBHuy9HKrbFCJu7U1iK2iiEy1vMU5EfMtjc+VSHM7aU0SDbak5IUZRVno2P5mjSafAQ=="
         });
-        assert!(matches!(verify_step(&step, &serde_json::json!({ "dleq": [proof] }), "0x1", 0), Ok(Verdict::Verified(_))));
+        assert!(verify_step(&step, &vector, "0xabc", 2).is_err());
+    }
+
+    #[test]
+    fn lnurl_auth_verifies_only_with_a_linking_key() {
+        use k256::ecdsa::signature::hazmat::PrehashSigner;
+        let reference = crate::steps::binst_ref(crate::steps::CITREA_TESTNET, "0xabc", 0, None);
+        let sk = k256::ecdsa::SigningKey::from_slice(&[4; 32]).unwrap();
+        let sig: Signature = sk.sign_prehash(&reference).unwrap();
+        let key = hex(sk.verifying_key().to_encoded_point(true).as_bytes());
+        let e = serde_json::json!({ "k1": hex(&reference), "key": key, "sig": hex(sig.to_der().as_bytes()) });
+        let open = catalog_step("ln.lnurl-auth@1", serde_json::json!({}));
+        assert!(matches!(verify_step(&open, &e, "0xabc", 0), Ok(Verdict::Unchecked(_))));
+        let pinned = catalog_step("ln.lnurl-auth@1", serde_json::json!({ "linking_key": key }));
+        assert!(matches!(verify_step(&pinned, &e, "0xabc", 0), Ok(Verdict::Verified(_))));
+        let other = catalog_step("ln.lnurl-auth@1", serde_json::json!({ "linking_key": format!("02{}", "11".repeat(32)) }));
+        assert!(verify_step(&other, &e, "0xabc", 0).is_err());
+    }
+
+    // ── Cashu: a mint made here (private key `mint`) ──
+
+    fn compressed(p: &ProjectivePoint) -> String {
+        hex(p.to_affine().to_encoded_point(true).as_bytes())
+    }
+
+    /// The mint's key and a proof `{amount, C, dleq}` for `y`, signed by mint
+    /// key `mint` with blinding `r` and DLEQ nonce `nonce`.
+    fn mint_proof(mint: u64, y: ProjectivePoint, amount: u64, r: u64, nonce: u64) -> (String, serde_json::Value) {
+        let (a, r, p) = (Scalar::from(mint), Scalar::from(r), Scalar::from(nonce));
+        let a_pub = ProjectivePoint::GENERATOR * a;
+        let b_ = y + ProjectivePoint::GENERATOR * r;
+        let c_ = b_ * a;
+        let c = c_ - a_pub * r;
+        let e = Option::<Scalar>::from(Scalar::from_repr(hash_e(&[ProjectivePoint::GENERATOR * p, b_ * p, a_pub, c_]).into())).unwrap();
+        let s = p + e * a;
+        let proof = serde_json::json!({
+            "amount": amount,
+            "C": compressed(&c),
+            "dleq": { "e": hex(&e.to_bytes()), "s": hex(&s.to_bytes()), "r": hex(&r.to_bytes()) }
+        });
+        (compressed(&a_pub), proof)
+    }
+
+    #[test]
+    fn cashu_send_publishes_y_only_and_a_fake_mint_fails() {
+        let secret = "a fresh random secret"; // pragma: allowlist secret
+        let y = hash_to_curve(secret.as_bytes()).unwrap();
+        let (key, mut proof) = mint_proof(11, y, 8, 21, 31);
+        proof["Y"] = compressed(&y).into();
+        let step = catalog_step("cashu.send@1", serde_json::json!({ "mint_url": "https://testnut.cashu.space", "amount": 8, "payee_role": "example-member" }));
+        let e = serde_json::json!({ "proofs": [proof], "keyset": { "8": key } });
+        assert!(matches!(verify_step(&step, &e, "0x1", 0), Ok(Verdict::Unchecked(_))));
+        // A fake mint: the DLEQ was made by another key than the keyset's.
+        let fake = serde_json::json!({ "proofs": [proof], "keyset": { "8": compressed(&(ProjectivePoint::GENERATOR * Scalar::from(12u64))) } });
+        assert!(verify_step(&step, &fake, "0x1", 0).unwrap_err().contains("DLEQ"));
+        // The keyset key for another amount does not serve.
+        assert!(verify_step(&step, &serde_json::json!({ "proofs": [proof], "keyset": { "1": key } }), "0x1", 0).is_err());
+        // Too little.
+        let mut more = step.clone();
+        more.params.insert("amount".into(), 9.into());
+        assert!(verify_step(&more, &e, "0x1", 0).unwrap_err().contains("less than"));
+        // A secret next to C is spendable ecash: refused.
+        let mut spendable = proof.clone();
+        spendable["secret"] = secret.into();
+        let e = serde_json::json!({ "proofs": [spendable], "keyset": { "8": key } });
+        assert!(verify_step(&step, &e, "0x1", 0).unwrap_err().contains("spendable"));
+    }
+
+    #[test]
+    fn cashu_htlc_needs_the_hashlock_and_a_pubkeys_lock() {
+        let grantee = format!("02{}", "22".repeat(32));
+        let hashlock = hex(&sha256(&PREIMAGE));
+        let step = catalog_step(
+            "cashu.htlc-lock@1",
+            serde_json::json!({ "mint_url": "https://testnut.cashu.space", "hashlock": hashlock, "pubkeys": [grantee] }),
+        );
+        let secret = |tags: serde_json::Value| serde_json::json!(["HTLC", { "nonce": "00", "data": hashlock, "tags": tags }]).to_string();
+        let run = |secret: String| {
+            let (key, mut proof) = mint_proof(11, hash_to_curve(secret.as_bytes()).unwrap(), 4, 5, 6);
+            proof["secret"] = secret.into();
+            verify_step(&step, &serde_json::json!({ "proofs": [proof], "keyset": { "4": key } }), "0x1", 0)
+        };
+        match run(secret(serde_json::json!([["pubkeys", grantee]]))) {
+            Ok(Verdict::Unchecked(t)) => assert!(t.contains("matches the step's lock"), "{t}"),
+            other => panic!("{other:?}"),
+        }
+        // No pubkeys lock: once the preimage is public anyone could redeem.
+        assert!(run(secret(serde_json::json!([]))).unwrap_err().contains("pubkeys"));
+        // Another hashlock.
+        let other = serde_json::json!(["HTLC", { "nonce": "00", "data": "11".repeat(32), "tags": [["pubkeys", grantee]] }]).to_string();
+        assert!(run(other).unwrap_err().contains("hashlock"));
+        assert_eq!(parse_nut10("not json").unwrap_err(), "not a NUT-10 secret");
+    }
+
+    #[test]
+    fn nutzap_takes_proofs_from_the_event() {
+        let lock = format!("02{}", "33".repeat(32));
+        let secret = serde_json::json!(["P2PK", { "nonce": "01", "data": lock }]).to_string();
+        let (key, mut proof) = mint_proof(13, hash_to_curve(secret.as_bytes()).unwrap(), 2, 7, 8);
+        proof["secret"] = secret.into();
+        let ev = signed(9321, vec![step_tag("0xabc", 1), vec!["proof".into(), proof.to_string()]], "", 6);
+        let step = catalog_step("nostr.nutzap@1", serde_json::json!({ "recipient_role": "example-treasurer", "amount": 2 }));
+        let e = serde_json::json!({ "event": ev, "keyset": { "2": key } });
+        assert!(matches!(verify_step(&step, &e, "0xabc", 1), Ok(Verdict::Unchecked(_))));
+        assert!(verify_step(&step, &e, "0xabc", 2).is_err());
+        let empty = signed(9321, vec![step_tag("0xabc", 1)], "", 6);
+        assert!(verify_step(&step, &serde_json::json!({ "event": empty, "keyset": {} }), "0xabc", 1).is_err());
+    }
+
+    #[test]
+    fn contract_level_types_without_a_browser_check_say_so() {
+        let step = catalog_step("btc.timelock@1", serde_json::json!({ "kind": "cltv", "value": 1, "script_pubkey": "51" }));
+        match verify_step(&step, &serde_json::json!({}), "0x1", 0) {
+            Ok(Verdict::Unchecked(t)) => assert!(t.contains("does not check it yet"), "{t}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

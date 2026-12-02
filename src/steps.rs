@@ -222,6 +222,17 @@ pub fn binst_ref(chain: u64, instance: &str, step: u32, payer: Option<&str>) -> 
     Sha256::digest(binst_ref_message(chain, instance, step, payer).as_bytes()).into()
 }
 
+/// The message a `btc.bip322-sign@1` step's address signs: the step's own
+/// `message` param bound to the chain, instance and step, so a signature made
+/// for anything else does not verify.
+pub fn bip322_step_message(chain: u64, instance: &str, step: u32, message: Option<&str>) -> String {
+    format!(
+        "BINST sign v1\nchain:{chain}\ninstance:{}\nstep:{step}\nmessage:{}",
+        instance.to_ascii_lowercase(),
+        message.unwrap_or("-")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,7 +309,7 @@ mod tests {
         let body = r#"{"v":1,"type":"process_template","name":"example-membership-dues","institution_id":"x",
             "steps":[
               {"name":"example-dues-zap","action_type":"payment","step":"nostr.zap@1","role":"example-member",
-               "params":{"lightning_address":"treasurer@example.invalid","zapper_pubkey":"0000000000000000000000000000000000000000000000000000000000000001","amount_msat":21000}},
+               "params":{"lightning_address":"treasurer@example.invalid","zapper_pubkey":"0000000000000000000000000000000000000000000000000000000000000001","recipient_pubkey":"0000000000000000000000000000000000000000000000000000000000000002","amount_msat":21000}},
               {"name":"legacy","action_type":"approval"}
             ]}"#;
         let refs = step_refs(body).unwrap();

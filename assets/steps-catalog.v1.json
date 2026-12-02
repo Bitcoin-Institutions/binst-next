@@ -68,6 +68,7 @@
       "action_type": "payment", "verify": "A", "trust": "payee cannot settle without the preimage; payer refunded on timeout",
       "networks": ["mutinynet", "regtest"],
       "params": [
+        { "name": "payee_node_id", "kind": "pubkey", "required": true },
         { "name": "amount_msat", "kind": "msat", "required": true },
         { "name": "payment_hash", "kind": "hex32", "required": true },
         { "name": "cltv_expiry", "kind": "u64", "required": false }
@@ -128,7 +129,7 @@
         { "name": "amount", "kind": "u64", "required": true },
         { "name": "payee_role", "kind": "slug", "required": true }
       ],
-      "evidence": ["proofs_y", "dleq", "keyset_A"],
+      "evidence": ["proofs", "keyset"],
       "spec": ["https://github.com/cashubtc/nuts/blob/main/00.md", "https://github.com/cashubtc/nuts/blob/main/12.md"]
     },
     {
@@ -154,7 +155,7 @@
         { "name": "n_sigs_refund", "kind": "u64", "required": false },
         { "name": "sigflag", "kind": "enum:SIG_INPUTS|SIG_ALL", "required": false }
       ],
-      "evidence": ["secrets", "dleq", "witnesses"],
+      "evidence": ["proofs", "keyset", "witnesses"],
       "spec": ["https://github.com/cashubtc/nuts/blob/main/10.md", "https://github.com/cashubtc/nuts/blob/main/11.md"]
     },
     {
@@ -164,10 +165,11 @@
       "params": [
         { "name": "mint_url", "kind": "url", "required": true },
         { "name": "hashlock", "kind": "hex32", "required": true },
+        { "name": "pubkeys", "kind": "pubkey_list", "required": true },
         { "name": "locktime", "kind": "u64", "required": false },
         { "name": "refund", "kind": "pubkey_list", "required": false }
       ],
-      "evidence": ["secrets", "dleq"],
+      "evidence": ["proofs", "keyset"],
       "spec": ["https://github.com/cashubtc/nuts/blob/main/14.md"]
     },
 
@@ -260,7 +262,7 @@
         { "name": "signer_role", "kind": "slug", "required": true },
         { "name": "message", "kind": "string", "required": false }
       ],
-      "evidence": ["address", "message", "signature"],
+      "evidence": ["address", "signature"],
       "spec": ["https://github.com/bitcoin/bips/blob/master/bip-0322.mediawiki"]
     },
     {
@@ -324,9 +326,11 @@
       "networks": ["relays"],
       "params": [
         { "name": "k", "kind": "u64", "required": true },
-        { "name": "signer_role", "kind": "slug", "required": true }
+        { "name": "signer_role", "kind": "slug", "required": true },
+        { "name": "kind", "kind": "u64", "required": false },
+        { "name": "proposal_step", "kind": "u64", "required": false }
       ],
-      "evidence": ["events"],
+      "evidence": ["proposal", "events"],
       "spec": ["https://github.com/nostr-protocol/nips/blob/master/01.md"]
     },
     {
@@ -359,6 +363,7 @@
       "params": [
         { "name": "lightning_address", "kind": "string", "required": true },
         { "name": "zapper_pubkey", "kind": "xonly", "required": true },
+        { "name": "recipient_pubkey", "kind": "xonly", "required": true },
         { "name": "amount_msat", "kind": "msat", "required": true }
       ],
       "evidence": ["zap_request", "zap_receipt", "preimage"],
@@ -413,7 +418,7 @@
         { "name": "recipient_role", "kind": "slug", "required": true },
         { "name": "amount", "kind": "u64", "required": true }
       ],
-      "evidence": ["event", "dleq"],
+      "evidence": ["event", "keyset"],
       "spec": ["https://github.com/nostr-protocol/nips/blob/master/61.md"]
     }
   ]
