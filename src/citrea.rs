@@ -913,7 +913,7 @@ async fn poll_receipt_for_instance(
 /// ABI-encode `createInstance(string, string[], string[])`.
 ///
 /// Layout (all offsets in bytes from start of params, i.e. after selector):
-/// ```
+/// ```text
 ///   selector (4 bytes): 6f794b70
 ///   word 0 (offset to string):   → points to templateInscriptionId data
 ///   word 1 (offset to string[]): → points to stepNames array
@@ -980,7 +980,7 @@ fn abi_encode_string(s: &str) -> String {
 /// ABI-encode a `string[]` value.
 ///
 /// Layout:
-/// ```
+/// ```text
 ///   word 0: array length
 ///   word 1..N: offsets to each string (relative to start of array data)
 ///   then: encoded strings one after another
@@ -1018,7 +1018,7 @@ fn abi_encode_string_array(strings: &[String]) -> String {
 /// `data` = JSON-encoded evidence string (empty string for pilot).
 ///
 /// ABI encoding for `executeStep(1, "")`:
-/// ```
+/// ```text
 /// selector  f16e3a23
 /// uint8(1)  0000000000000000000000000000000000000000000000000000000000000001
 /// offset    0000000000000000000000000000000000000000000000000000000000000040
