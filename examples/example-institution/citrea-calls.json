@@ -1,0 +1,391 @@
+{
+  "calls": [
+    {
+      "args": {
+        "stepActionTypes": [
+          "nostr.zap@1",
+          "nostr.label@1",
+          "nostr.badge-award@1"
+        ],
+        "stepNames": [
+          "example-dues-zap",
+          "example-dues-receipt",
+          "example-member-badge"
+        ],
+        "templateInscriptionId": "{{template_id:example-membership-dues}}"
+      },
+      "call": "createInstance(string,string[],string[])",
+      "selector": "0x6f794b70",
+      "to": "0x6a1d2adbac8682773ed6700d2118c709c8ce5000",
+      "yields": "{{instance:example-membership-dues}}"
+    },
+    {
+      "args": {
+        "stepActionTypes": [
+          "nostr.nutzap@1",
+          "cashu.receive@1",
+          "nostr.label@1"
+        ],
+        "stepNames": [
+          "example-dues-nutzap",
+          "example-dues-redeemed",
+          "example-dues-ecash-receipt"
+        ],
+        "templateInscriptionId": "{{template_id:example-membership-dues-ecash}}"
+      },
+      "call": "createInstance(string,string[],string[])",
+      "selector": "0x6f794b70",
+      "to": "0x6a1d2adbac8682773ed6700d2118c709c8ce5000",
+      "yields": "{{instance:example-membership-dues-ecash}}"
+    },
+    {
+      "args": {
+        "stepActionTypes": [
+          "nostr.event-sign@1",
+          "nostr.threshold-sign@1",
+          "btc.bip322-sign@1",
+          "btc.psbt-cosign@1"
+        ],
+        "stepNames": [
+          "example-board-proposal",
+          "example-board-vote",
+          "example-board-chair-signoff",
+          "example-board-cosign"
+        ],
+        "templateInscriptionId": "{{template_id:example-board-approval}}"
+      },
+      "call": "createInstance(string,string[],string[])",
+      "selector": "0x6f794b70",
+      "to": "0x6a1d2adbac8682773ed6700d2118c709c8ce5000",
+      "yields": "{{instance:example-board-approval}}"
+    },
+    {
+      "args": {
+        "stepActionTypes": [
+          "ln.lnurl-auth@1",
+          "nostr.nip05@1",
+          "btc.bip322-sign@1",
+          "nostr.badge-award@1"
+        ],
+        "stepNames": [
+          "example-onboarding-login",
+          "example-onboarding-nip05",
+          "example-onboarding-address",
+          "example-onboarding-badge"
+        ],
+        "templateInscriptionId": "{{template_id:example-member-onboarding}}"
+      },
+      "call": "createInstance(string,string[],string[])",
+      "selector": "0x6f794b70",
+      "to": "0x6a1d2adbac8682773ed6700d2118c709c8ce5000",
+      "yields": "{{instance:example-member-onboarding}}"
+    },
+    {
+      "args": {
+        "stepActionTypes": [
+          "ln.hold-invoice@1",
+          "cashu.htlc-lock@1",
+          "nostr.event-sign@1",
+          "nostr.threshold-sign@1",
+          "ln.preimage-reveal@1"
+        ],
+        "stepNames": [
+          "example-grant-lock-ln",
+          "example-grant-lock-ecash",
+          "example-grant-deliverable",
+          "example-grant-review",
+          "example-grant-release"
+        ],
+        "templateInscriptionId": "{{template_id:example-grant-escrow}}"
+      },
+      "call": "createInstance(string,string[],string[])",
+      "selector": "0x6f794b70",
+      "to": "0x6a1d2adbac8682773ed6700d2118c709c8ce5000",
+      "yields": "{{instance:example-grant-escrow}}"
+    },
+    {
+      "args": {
+        "stepActionTypes": [
+          "btc.timelock@1"
+        ],
+        "stepNames": [
+          "example-treasury-reserve"
+        ],
+        "templateInscriptionId": "{{template_id:example-treasury}}"
+      },
+      "call": "createInstance(string,string[],string[])",
+      "selector": "0x6f794b70",
+      "to": "0x6a1d2adbac8682773ed6700d2118c709c8ce5000",
+      "yields": "{{instance:example-treasury}}"
+    },
+    {
+      "args": {
+        "stepActionTypes": [
+          "nostr.event-sign@1",
+          "nostr.threshold-sign@1",
+          "btc.bip322-sign@1",
+          "btc.psbt-cosign@1"
+        ],
+        "stepNames": [
+          "example-board-proposal",
+          "example-board-vote",
+          "example-board-chair-signoff",
+          "example-board-cosign"
+        ],
+        "templateInscriptionId": "{{template_id:example-board-approval}}"
+      },
+      "call": "createInstance(string,string[],string[])",
+      "selector": "0x6f794b70",
+      "to": "0x6a1d2adbac8682773ed6700d2118c709c8ce5000",
+      "yields": "{{instance:example-board-approval#2}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"preimage\":\"{{preimage}}\",\"zap_receipt\":\"{{zap_receipt}}\",\"zap_request\":\"{{zap_request}}\"},\"t\":\"nostr.zap@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 0,
+      "step_name": "example-dues-zap",
+      "to": "{{instance:example-membership-dues}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"event\":\"{{event}}\"},\"t\":\"nostr.label@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 1,
+      "step_name": "example-dues-receipt",
+      "to": "{{instance:example-membership-dues}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"event\":\"{{event}}\"},\"t\":\"nostr.badge-award@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 2,
+      "step_name": "example-member-badge",
+      "to": "{{instance:example-membership-dues}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"event\":\"{{event}}\",\"keyset\":\"{{keyset}}\"},\"t\":\"nostr.nutzap@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 0,
+      "step_name": "example-dues-nutzap",
+      "to": "{{instance:example-membership-dues-ecash}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"attestation\":\"{{attestation}}\",\"states\":\"{{states}}\"},\"t\":\"cashu.receive@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 1,
+      "step_name": "example-dues-redeemed",
+      "to": "{{instance:example-membership-dues-ecash}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"event\":\"{{event}}\"},\"t\":\"nostr.label@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 2,
+      "step_name": "example-dues-ecash-receipt",
+      "to": "{{instance:example-membership-dues-ecash}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"event\":\"{{event}}\"},\"t\":\"nostr.event-sign@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 0,
+      "step_name": "example-board-proposal",
+      "to": "{{instance:example-board-approval}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"events\":\"{{events}}\",\"proposal\":\"{{proposal}}\"},\"t\":\"nostr.threshold-sign@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 1,
+      "step_name": "example-board-vote",
+      "to": "{{instance:example-board-approval}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"address\":\"{{address}}\",\"signature\":\"{{signature}}\"},\"t\":\"btc.bip322-sign@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 2,
+      "step_name": "example-board-chair-signoff",
+      "to": "{{instance:example-board-approval}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"block_height\":\"{{block_height}}\",\"funding_tx\":\"{{funding_tx}}\",\"merkle\":\"{{merkle}}\",\"pos\":\"{{pos}}\",\"raw_tx\":\"{{raw_tx}}\"},\"t\":\"btc.psbt-cosign@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 3,
+      "step_name": "example-board-cosign",
+      "to": "{{instance:example-board-approval}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"k1\":\"{{k1}}\",\"key\":\"{{key}}\",\"sig\":\"{{sig}}\"},\"t\":\"ln.lnurl-auth@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 0,
+      "step_name": "example-onboarding-login",
+      "to": "{{instance:example-member-onboarding}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"fetched_at\":\"{{fetched_at}}\",\"identifier\":\"{{identifier}}\",\"json_sha256\":\"{{json_sha256}}\",\"pubkey\":\"{{pubkey}}\"},\"t\":\"nostr.nip05@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 1,
+      "step_name": "example-onboarding-nip05",
+      "to": "{{instance:example-member-onboarding}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"address\":\"{{address}}\",\"signature\":\"{{signature}}\"},\"t\":\"btc.bip322-sign@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 2,
+      "step_name": "example-onboarding-address",
+      "to": "{{instance:example-member-onboarding}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"event\":\"{{event}}\"},\"t\":\"nostr.badge-award@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 3,
+      "step_name": "example-onboarding-badge",
+      "to": "{{instance:example-member-onboarding}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"accepted_attestation\":\"{{accepted_attestation}}\",\"bolt11\":\"{{bolt11}}\"},\"t\":\"ln.hold-invoice@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 0,
+      "step_name": "example-grant-lock-ln",
+      "to": "{{instance:example-grant-escrow}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"keyset\":\"{{keyset}}\",\"proofs\":\"{{proofs}}\"},\"t\":\"cashu.htlc-lock@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 1,
+      "step_name": "example-grant-lock-ecash",
+      "to": "{{instance:example-grant-escrow}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"event\":\"{{event}}\"},\"t\":\"nostr.event-sign@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 2,
+      "step_name": "example-grant-deliverable",
+      "to": "{{instance:example-grant-escrow}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"events\":\"{{events}}\",\"proposal\":\"{{proposal}}\"},\"t\":\"nostr.threshold-sign@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 3,
+      "step_name": "example-grant-review",
+      "to": "{{instance:example-grant-escrow}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"preimage\":\"{{preimage}}\"},\"t\":\"ln.preimage-reveal@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 4,
+      "step_name": "example-grant-release",
+      "to": "{{instance:example-grant-escrow}}"
+    },
+    {
+      "args": {
+        "data": "{\"e\":{\"block_height\":\"{{block_height}}\",\"funding_tx\":\"{{funding_tx}}\",\"merkle\":\"{{merkle}}\",\"pos\":\"{{pos}}\",\"raw_tx\":\"{{raw_tx}}\"},\"t\":\"btc.timelock@1\"}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "selector": "0xf16e3a23",
+      "step": 0,
+      "step_name": "example-treasury-reserve",
+      "to": "{{instance:example-treasury}}"
+    },
+    {
+      "args": {
+        "data": "{{data:example-board-approval#2:0}}",
+        "status": 1
+      },
+      "call": "executeStep(uint8,string)",
+      "note": "",
+      "selector": "0xf16e3a23",
+      "step": 0,
+      "step_name": "example-board-proposal",
+      "to": "{{instance:example-board-approval#2}}"
+    },
+    {
+      "args": {
+        "data": "Shows the Rejected path: the board vote fails.",
+        "status": 2
+      },
+      "call": "executeStep(uint8,string)",
+      "note": "status 2 = Rejected. The app always sends 1, so this call is sent by hand (cast or a small script).",
+      "selector": "0xf16e3a23",
+      "step": 1,
+      "step_name": "example-board-vote",
+      "to": "{{instance:example-board-approval#2}}"
+    }
+  ],
+  "ends": [
+    "example-board-approval#2 ends rejected"
+  ],
+  "note": "Citrea testnet (chain 5115). Nothing is sent without Diego's OK. Placeholders are filled from earlier results: template ids from the inscriptions, instance addresses from createInstance receipts."
+}

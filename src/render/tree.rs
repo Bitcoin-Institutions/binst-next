@@ -428,7 +428,7 @@ mod tests {
             },
             definitions: vec![Definition {
                 id: DEF.into(), name: "KYC \"review\"".into(), description: String::new(),
-                steps: vec![Step { name: "Review".into(), action: "approval".into() }],
+                steps: vec![Step::plain("Review", "approval")],
                 provenance: Provenance::Verified,
                 instances: vec![
                     Instance { address: "0x00000000000000000000000000000000000000a1".into(), creator: String::new(), current_step: 1, total_steps: 2, completed: false },

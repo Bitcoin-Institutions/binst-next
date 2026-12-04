@@ -1,0 +1,86 @@
+# Mutinynet Lightning stack for Example Institution (phase A, Q5: Mutinynet; host: the Mini).
+# DRAFT, not deployed. Start it only with Diego's OK. Test coins only.
+#
+#   cp .env.example .env   # fill in credentials on the Mini; .env is never committed
+#   docker compose up -d bitcoind      # wait for sync (Mutinynet is small; 30 s blocks)
+#   docker compose up -d lnd lnbits
+#
+# Nothing listens on a public interface: RPC, REST and the LNbits UI bind to
+# 127.0.0.1 on the Mini and are reached through Diego's tunnel. Only Lightning
+# P2P (9735) may be opened to peers, and only if Diego wants inbound channels.
+
+services:
+  bitcoind:
+    # Mutinynet needs benthecarman's Core fork (signetblocktime=30). The image is
+    # built from MutinyWallet/mutiny-net's Dockerfile, pinned to a commit.
+    build:
+      context: https://github.com/MutinyWallet/mutiny-net.git#${MUTINY_NET_COMMIT:?pin a commit of MutinyWallet/mutiny-net}
+    restart: unless-stopped
+    command:
+      - -signet=1
+      - -signetchallenge=512102f7561d208dd9ae99bf497273e16f389bdbd6c4742ddb8e6b216e64fa2928ad8f51ae
+      - -signetblocktime=30
+      - -addnode=45.79.52.207:38333
+      - -dnsseed=0
+      - -txindex=1
+      - -server=1
+      - -rpcbind=0.0.0.0:38332
+      - -rpcallowip=172.16.0.0/12
+      - -rpcauth=${BITCOIND_RPCAUTH:?generate with rpcauth.py}
+      - -zmqpubrawblock=tcp://0.0.0.0:28332
+      - -zmqpubrawtx=tcp://0.0.0.0:28333
+    environment:
+      # Override the upstream image's public defaults (0.0.0.0/0, bitcoin/bitcoin).
+      RPCALLOWIP: 172.16.0.0/12
+      RPCUSER: ""
+      RPCPASSWORD: ""
+    volumes:
+      - ${DATA_DIR:-./data}/bitcoind:/root/.bitcoin
+    ports:
+      - "127.0.0.1:38332:38332"
+
+  lnd:
+    # Official image; includes invoicesrpc, which hold invoices need.
+    image: lightninglabs/lnd:${LND_TAG:?pin an lnd release tag}
+    restart: unless-stopped
+    depends_on: [bitcoind]
+    command:
+      - --bitcoin.signet
+      - --bitcoin.signetchallenge=512102f7561d208dd9ae99bf497273e16f389bdbd6c4742ddb8e6b216e64fa2928ad8f51ae
+      - --bitcoin.node=bitcoind
+      - --bitcoind.rpchost=bitcoind:38332
+      - --bitcoind.rpcuser=${BITCOIND_RPCUSER}
+      - --bitcoind.rpcpass=${BITCOIND_RPCPASSWORD}
+      - --bitcoind.zmqpubrawblock=tcp://bitcoind:28332
+      - --bitcoind.zmqpubrawtx=tcp://bitcoind:28333
+      - --alias=binst-example
+      - --rpclisten=0.0.0.0:10009
+      - --restlisten=0.0.0.0:8080
+      - --tlsextradomain=lnd
+      - --listen=0.0.0.0:9735
+      - --accept-keysend
+    volumes:
+      - ${DATA_DIR:-./data}/lnd:/root/.lnd
+    ports:
+      - "127.0.0.1:10009:10009"
+      - "${LND_P2P_BIND:-127.0.0.1}:9735:9735"
+
+  lnbits:
+    # LNURL-pay, Lightning addresses and NIP-57 zap receipts (LNURLp extension),
+    # plus one wallet per role. Backed by lnd over gRPC.
+    image: lnbits/lnbits:${LNBITS_TAG:?pin an lnbits release tag}
+    restart: unless-stopped
+    depends_on: [lnd]
+    environment:
+      LNBITS_BACKEND_WALLET_CLASS: LndWallet
+      LND_GRPC_ENDPOINT: lnd
+      LND_GRPC_PORT: "10009"
+      LND_GRPC_CERT: /lnd/tls.cert
+      LND_GRPC_MACAROON: /lnd/data/chain/bitcoin/signet/admin.macaroon
+      LNBITS_SITE_TITLE: BINST example (Mutinynet)
+      LNBITS_ADMIN_UI: "true"
+    volumes:
+      - ${DATA_DIR:-./data}/lnd:/lnd:ro
+      - ${DATA_DIR:-./data}/lnbits:/app/data
+    ports:
+      - "127.0.0.1:5000:5000"

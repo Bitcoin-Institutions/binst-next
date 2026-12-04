@@ -63,10 +63,42 @@ pub struct Institution {
     pub height: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Step {
     pub name: String,
+    /// The v0 `action_type` (approval, signature, payment, verification).
     pub action: String,
+    /// Step catalog type (`nostr.zap@1`); empty for a v0 step.
+    #[serde(default)]
+    pub kind: String,
+    /// Role slug that performs the step; empty when anyone may.
+    #[serde(default)]
+    pub role: String,
+    /// Params of the catalog type, as inscribed.
+    #[serde(default)]
+    pub params: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Step {
+    pub fn plain(name: impl Into<String>, action: impl Into<String>) -> Self {
+        Step { name: name.into(), action: action.into(), ..Step::default() }
+    }
+
+    /// What goes into the L2 `actionTypes` array: the catalog type when there
+    /// is one, so the instance (and R7's stepsHash) commits to it.
+    pub fn l2_action(&self) -> &str {
+        if self.kind.is_empty() { &self.action } else { &self.kind }
+    }
+}
+
+/// One step's record on Citrea, from `getStepState`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepRecord {
+    /// 0 pending, 1 completed, 2 rejected.
+    pub status: u32,
+    pub actor: String,
+    pub data: String,
+    pub timestamp: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

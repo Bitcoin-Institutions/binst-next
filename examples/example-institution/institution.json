@@ -1,0 +1,1 @@
+{"type":"institution","v":0,"name":"Example Institution","admin":"{{admin_xonly_pubkey}}","description":"Sample institution exercising the BINST step catalog. Testnet only.","vault":"{{admin_vault_address}}"}

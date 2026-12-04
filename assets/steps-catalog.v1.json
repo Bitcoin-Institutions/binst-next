@@ -1,0 +1,425 @@
+{
+  "catalog": "binst-steps",
+  "version": 1,
+  "spec": "STEPS-CATALOG.md",
+  "verify_levels": {
+    "C": "Citrea can check the evidence itself (needs the R8 verifier contract)",
+    "A": "a named role key signs that it checked the evidence",
+    "X": "only a client can check; it needs a third party (mint, federation, relay, DNS, node)"
+  },
+  "types": [
+    {
+      "id": "ln.bolt11-pay@1", "family": "ln", "title": "Pay a BOLT11 invoice",
+      "action_type": "payment", "verify": "C", "trust": "payer wallet; payee bound by node id",
+      "networks": ["mutinynet", "signet", "regtest"],
+      "params": [
+        { "name": "amount_msat", "kind": "msat", "required": true },
+        { "name": "payee_node_id", "kind": "pubkey", "required": true }
+      ],
+      "evidence": ["bolt11", "preimage"],
+      "spec": ["https://github.com/lightning/bolts/blob/master/11-payment-encoding.md"]
+    },
+    {
+      "id": "ln.bolt12-pay@1", "family": "ln", "title": "Pay a BOLT12 offer",
+      "action_type": "payment", "verify": "A", "trust": "payer wallet; payee bound by offer key",
+      "networks": ["mutinynet", "signet", "regtest"],
+      "params": [
+        { "name": "offer", "kind": "string", "required": true },
+        { "name": "amount_msat", "kind": "msat", "required": true }
+      ],
+      "evidence": ["invoice", "preimage", "payer_proof"],
+      "spec": ["https://github.com/lightning/bolts/pull/798", "https://github.com/lightning/bolts/pull/1346"]
+    },
+    {
+      "id": "ln.keysend@1", "family": "ln", "title": "Spontaneous payment (keysend)",
+      "action_type": "payment", "verify": "A", "trust": "payee's word: the payer chooses the preimage",
+      "networks": ["mutinynet", "signet", "regtest"],
+      "params": [
+        { "name": "payee_node_id", "kind": "pubkey", "required": true },
+        { "name": "amount_msat", "kind": "msat", "required": true }
+      ],
+      "evidence": ["payment_hash", "receipt"],
+      "spec": ["https://github.com/lightning/blips/blob/master/blip-0003.md"]
+    },
+    {
+      "id": "ln.lnurl-pay@1", "family": "ln", "title": "Pay through LNURL-pay or a Lightning Address",
+      "action_type": "payment", "verify": "C", "trust": "LNURL server and its domain",
+      "networks": ["mutinynet", "signet", "regtest"],
+      "params": [
+        { "name": "lightning_address", "kind": "string", "required": true },
+        { "name": "amount_msat", "kind": "msat", "required": true }
+      ],
+      "evidence": ["bolt11", "preimage", "verify_response"],
+      "spec": ["https://github.com/lnurl/luds/blob/luds/06.md", "https://github.com/lnurl/luds/blob/luds/16.md", "https://github.com/lnurl/luds/blob/luds/21.md"]
+    },
+    {
+      "id": "ln.lnurl-withdraw@1", "family": "ln", "title": "Pay out through LNURL-withdraw",
+      "action_type": "payment", "verify": "A", "trust": "institution wallet",
+      "networks": ["mutinynet", "signet", "regtest"],
+      "params": [
+        { "name": "max_msat", "kind": "msat", "required": true },
+        { "name": "recipient_role", "kind": "slug", "required": true }
+      ],
+      "evidence": ["bolt11", "payout_record"],
+      "spec": ["https://github.com/lnurl/luds/blob/luds/03.md"]
+    },
+    {
+      "id": "ln.hold-invoice@1", "family": "ln", "title": "Lock a payment in a hold invoice",
+      "action_type": "payment", "verify": "A", "trust": "payee cannot settle without the preimage; payer refunded on timeout",
+      "networks": ["mutinynet", "regtest"],
+      "params": [
+        { "name": "payee_node_id", "kind": "pubkey", "required": true },
+        { "name": "amount_msat", "kind": "msat", "required": true },
+        { "name": "payment_hash", "kind": "hex32", "required": true },
+        { "name": "cltv_expiry", "kind": "u64", "required": false }
+      ],
+      "evidence": ["bolt11", "accepted_attestation"],
+      "spec": ["https://api.lightning.community/api/lnd/invoices/add-hold-invoice/index.html"]
+    },
+    {
+      "id": "ln.preimage-reveal@1", "family": "ln", "title": "Reveal the preimage of a hash",
+      "action_type": "signature", "verify": "C", "trust": "none beyond SHA-256",
+      "networks": ["any"],
+      "params": [
+        { "name": "payment_hash", "kind": "hex32", "required": true }
+      ],
+      "evidence": ["preimage"],
+      "spec": ["https://github.com/lightning/bolts/blob/master/11-payment-encoding.md"]
+    },
+    {
+      "id": "ln.lnurl-auth@1", "family": "ln", "title": "Sign in with LNURL-auth",
+      "action_type": "signature", "verify": "C", "trust": "self-custody key (one per domain)",
+      "networks": ["any"],
+      "params": [
+        { "name": "linking_key", "kind": "pubkey", "required": false }
+      ],
+      "evidence": ["k1", "key", "sig"],
+      "spec": ["https://github.com/lnurl/luds/blob/luds/04.md", "https://github.com/lnurl/luds/blob/luds/05.md"]
+    },
+
+    {
+      "id": "cashu.mint@1", "family": "cashu", "title": "Mint ecash from a Lightning payment",
+      "action_type": "payment", "verify": "X", "trust": "custodial mint",
+      "networks": ["testnut"],
+      "params": [
+        { "name": "mint_url", "kind": "url", "required": true },
+        { "name": "amount", "kind": "u64", "required": true },
+        { "name": "unit", "kind": "string", "required": false }
+      ],
+      "evidence": ["bolt11", "preimage", "quote_id"],
+      "spec": ["https://github.com/cashubtc/nuts/blob/main/04.md", "https://github.com/cashubtc/nuts/blob/main/23.md"]
+    },
+    {
+      "id": "cashu.melt@1", "family": "cashu", "title": "Pay a Lightning invoice with ecash",
+      "action_type": "payment", "verify": "C", "trust": "custodial mint pays out",
+      "networks": ["testnut"],
+      "params": [
+        { "name": "mint_url", "kind": "url", "required": true },
+        { "name": "amount_msat", "kind": "msat", "required": true }
+      ],
+      "evidence": ["bolt11", "preimage"],
+      "spec": ["https://github.com/cashubtc/nuts/blob/main/05.md"]
+    },
+    {
+      "id": "cashu.send@1", "family": "cashu", "title": "Send ecash",
+      "action_type": "payment", "verify": "X", "trust": "custodial mint; DLEQ does not prove unspent",
+      "networks": ["testnut"],
+      "params": [
+        { "name": "mint_url", "kind": "url", "required": true },
+        { "name": "amount", "kind": "u64", "required": true },
+        { "name": "payee_role", "kind": "slug", "required": true }
+      ],
+      "evidence": ["proofs", "keyset"],
+      "spec": ["https://github.com/cashubtc/nuts/blob/main/00.md", "https://github.com/cashubtc/nuts/blob/main/12.md"]
+    },
+    {
+      "id": "cashu.receive@1", "family": "cashu", "title": "Receive (swap) ecash",
+      "action_type": "verification", "verify": "A", "trust": "custodial mint",
+      "networks": ["testnut"],
+      "params": [
+        { "name": "from_step", "kind": "u64", "required": true }
+      ],
+      "evidence": ["states", "attestation"],
+      "spec": ["https://github.com/cashubtc/nuts/blob/main/03.md", "https://github.com/cashubtc/nuts/blob/main/07.md"]
+    },
+    {
+      "id": "cashu.p2pk-lock@1", "family": "cashu", "title": "Lock ecash to keys (P2PK, multisig, timelock)",
+      "action_type": "payment", "verify": "C", "trust": "custodial mint plus the spending keys",
+      "networks": ["testnut"],
+      "params": [
+        { "name": "mint_url", "kind": "url", "required": true },
+        { "name": "pubkeys", "kind": "pubkey_list", "required": true },
+        { "name": "n_sigs", "kind": "u64", "required": false },
+        { "name": "locktime", "kind": "u64", "required": false },
+        { "name": "refund", "kind": "pubkey_list", "required": false },
+        { "name": "n_sigs_refund", "kind": "u64", "required": false },
+        { "name": "sigflag", "kind": "enum:SIG_INPUTS|SIG_ALL", "required": false }
+      ],
+      "evidence": ["proofs", "keyset", "witnesses"],
+      "spec": ["https://github.com/cashubtc/nuts/blob/main/10.md", "https://github.com/cashubtc/nuts/blob/main/11.md"]
+    },
+    {
+      "id": "cashu.htlc-lock@1", "family": "cashu", "title": "Lock ecash to a hash (HTLC)",
+      "action_type": "payment", "verify": "X", "trust": "custodial mint",
+      "networks": ["testnut"],
+      "params": [
+        { "name": "mint_url", "kind": "url", "required": true },
+        { "name": "hashlock", "kind": "hex32", "required": true },
+        { "name": "pubkeys", "kind": "pubkey_list", "required": true },
+        { "name": "locktime", "kind": "u64", "required": false },
+        { "name": "refund", "kind": "pubkey_list", "required": false }
+      ],
+      "evidence": ["proofs", "keyset"],
+      "spec": ["https://github.com/cashubtc/nuts/blob/main/14.md"]
+    },
+
+    {
+      "id": "fedimint.join@1", "family": "fedimint", "title": "Join a federation",
+      "action_type": "verification", "verify": "A", "trust": "federation",
+      "networks": ["mutinynet", "regtest"],
+      "params": [
+        { "name": "federation_id", "kind": "hex", "required": true }
+      ],
+      "evidence": ["attestation"],
+      "spec": ["https://docs.rs/fedimint-core/0.9.1/src/fedimint_core/invite_code.rs.html"]
+    },
+    {
+      "id": "fedimint.ecash-pay@1", "family": "fedimint", "title": "Pay with federation ecash",
+      "action_type": "payment", "verify": "A", "trust": "federation",
+      "networks": ["mutinynet", "regtest"],
+      "params": [
+        { "name": "federation_id", "kind": "hex", "required": true },
+        { "name": "amount_msat", "kind": "msat", "required": true },
+        { "name": "payee_role", "kind": "slug", "required": true }
+      ],
+      "evidence": ["reissue_result", "attestation"],
+      "spec": ["https://docs.fedimint.org/crypto/tbs.html"]
+    },
+    {
+      "id": "fedimint.ln-pay@1", "family": "fedimint", "title": "Pay a Lightning invoice through a gateway",
+      "action_type": "payment", "verify": "C", "trust": "federation plus gateway",
+      "networks": ["mutinynet", "regtest"],
+      "params": [
+        { "name": "federation_id", "kind": "hex", "required": true },
+        { "name": "amount_msat", "kind": "msat", "required": true }
+      ],
+      "evidence": ["bolt11", "preimage"],
+      "spec": ["https://github.com/fedimint/fedimint"]
+    },
+    {
+      "id": "fedimint.peg-in@1", "family": "fedimint", "title": "Peg in on-chain BTC",
+      "action_type": "payment", "verify": "X", "trust": "federation multisig",
+      "networks": ["mutinynet", "regtest"],
+      "params": [
+        { "name": "federation_id", "kind": "hex", "required": true },
+        { "name": "amount_sat", "kind": "sat", "required": true }
+      ],
+      "evidence": ["txid", "vout"],
+      "spec": ["https://github.com/fedimint/fedimint"]
+    },
+    {
+      "id": "fedimint.peg-out@1", "family": "fedimint", "title": "Peg out to an on-chain address",
+      "action_type": "payment", "verify": "X", "trust": "federation multisig",
+      "networks": ["mutinynet", "regtest"],
+      "params": [
+        { "name": "federation_id", "kind": "hex", "required": true },
+        { "name": "amount_sat", "kind": "sat", "required": true },
+        { "name": "address", "kind": "string", "required": true }
+      ],
+      "evidence": ["txid", "vout"],
+      "spec": ["https://github.com/fedimint/fedimint"]
+    },
+
+    {
+      "id": "btc.pay@1", "family": "btc", "title": "On-chain payment",
+      "action_type": "payment", "verify": "C", "trust": "self-custody; inclusion, not unspent",
+      "networks": ["testnet4"],
+      "params": [
+        { "name": "script_pubkey", "kind": "hex", "required": true },
+        { "name": "amount_sat", "kind": "sat", "required": true },
+        { "name": "min_conf", "kind": "u64", "required": false }
+      ],
+      "evidence": ["raw_tx", "block_height", "merkle", "pos"],
+      "spec": ["https://github.com/bitcoin/bips/blob/master/bip-0321.mediawiki", "https://docs.citrea.xyz/developer-documentation/system-contracts/bitcoin-light-client"]
+    },
+    {
+      "id": "btc.psbt-cosign@1", "family": "btc", "title": "m-of-n co-signed spend (PSBT)",
+      "action_type": "approval", "verify": "C", "trust": "self-custody; m of n keys",
+      "networks": ["testnet4"],
+      "params": [
+        { "name": "descriptor", "kind": "string", "required": true },
+        { "name": "m", "kind": "u64", "required": true },
+        { "name": "n", "kind": "u64", "required": true }
+      ],
+      "evidence": ["raw_tx", "block_height", "merkle", "pos", "funding_tx"],
+      "spec": ["https://github.com/bitcoin/bips/blob/master/bip-0174.mediawiki", "https://github.com/bitcoin/bips/blob/master/bip-0370.mediawiki"]
+    },
+    {
+      "id": "btc.bip322-sign@1", "family": "btc", "title": "Sign a message with a Bitcoin address (BIP-322)",
+      "action_type": "signature", "verify": "C", "trust": "self-custody key",
+      "networks": ["any"],
+      "params": [
+        { "name": "signer_role", "kind": "slug", "required": true },
+        { "name": "message", "kind": "string", "required": false }
+      ],
+      "evidence": ["address", "signature"],
+      "spec": ["https://github.com/bitcoin/bips/blob/master/bip-0322.mediawiki"]
+    },
+    {
+      "id": "btc.timelock@1", "family": "btc", "title": "Timelocked output (CLTV or CSV)",
+      "action_type": "verification", "verify": "C", "trust": "self-custody",
+      "networks": ["testnet4"],
+      "params": [
+        { "name": "kind", "kind": "enum:cltv|csv", "required": true },
+        { "name": "value", "kind": "u64", "required": true },
+        { "name": "script_pubkey", "kind": "hex", "required": true }
+      ],
+      "evidence": ["funding_tx", "raw_tx", "block_height", "merkle", "pos"],
+      "spec": ["https://github.com/bitcoin/bips/blob/master/bip-0065.mediawiki", "https://github.com/bitcoin/bips/blob/master/bip-0112.mediawiki"]
+    },
+    {
+      "id": "btc.height-reached@1", "family": "btc", "title": "Wait until a Bitcoin block height",
+      "action_type": "verification", "verify": "C", "trust": "Citrea's view of Bitcoin",
+      "networks": ["testnet4"],
+      "params": [
+        { "name": "height", "kind": "u64", "required": true }
+      ],
+      "evidence": [],
+      "spec": ["https://docs.citrea.xyz/developer-documentation/system-contracts/bitcoin-light-client"]
+    },
+    {
+      "id": "btc.vault-spend@1", "family": "btc", "title": "Vault or covenant spend (later)",
+      "action_type": "approval", "verify": "C", "trust": "self-custody or covenant",
+      "networks": ["testnet4", "signet"],
+      "params": [
+        { "name": "vault", "kind": "string", "required": true }
+      ],
+      "evidence": ["raw_tx", "block_height", "merkle", "pos"],
+      "spec": ["https://github.com/bitcoin/bips/blob/master/bip-0119.mediawiki"]
+    },
+
+    {
+      "id": "nostr.event-sign@1", "family": "nostr", "title": "Signed Nostr event",
+      "action_type": "signature", "verify": "C", "trust": "self-custody key; relays only affect availability",
+      "networks": ["relays"],
+      "params": [
+        { "name": "signer_role", "kind": "slug", "required": true },
+        { "name": "kind", "kind": "u64", "required": true }
+      ],
+      "evidence": ["event"],
+      "spec": ["https://github.com/nostr-protocol/nips/blob/master/01.md"]
+    },
+    {
+      "id": "nostr.label@1", "family": "nostr", "title": "Label or attestation (NIP-32)",
+      "action_type": "signature", "verify": "C", "trust": "self-custody key",
+      "networks": ["relays"],
+      "params": [
+        { "name": "signer_role", "kind": "slug", "required": true },
+        { "name": "label", "kind": "slug", "required": true }
+      ],
+      "evidence": ["event"],
+      "spec": ["https://github.com/nostr-protocol/nips/blob/master/32.md"]
+    },
+    {
+      "id": "nostr.threshold-sign@1", "family": "nostr", "title": "k of n signed approvals",
+      "action_type": "approval", "verify": "C", "trust": "k self-custody keys",
+      "networks": ["relays"],
+      "params": [
+        { "name": "k", "kind": "u64", "required": true },
+        { "name": "signer_role", "kind": "slug", "required": true },
+        { "name": "kind", "kind": "u64", "required": false },
+        { "name": "proposal_step", "kind": "u64", "required": false }
+      ],
+      "evidence": ["proposal", "events"],
+      "spec": ["https://github.com/nostr-protocol/nips/blob/master/01.md"]
+    },
+    {
+      "id": "nostr.poll@1", "family": "nostr", "title": "Open a poll (NIP-88, draft)",
+      "action_type": "approval", "verify": "C", "trust": "proposer key",
+      "networks": ["relays"],
+      "params": [
+        { "name": "signer_role", "kind": "slug", "required": true },
+        { "name": "options", "kind": "string_list", "required": true }
+      ],
+      "evidence": ["event"],
+      "spec": ["https://github.com/nostr-protocol/nips/blob/master/88.md"]
+    },
+    {
+      "id": "nostr.poll-tally@1", "family": "nostr", "title": "Tally poll responses (NIP-88, draft)",
+      "action_type": "approval", "verify": "C", "trust": "voters' keys; voter list from badges",
+      "networks": ["relays"],
+      "params": [
+        { "name": "voter_role", "kind": "slug", "required": true },
+        { "name": "quorum", "kind": "u64", "required": true },
+        { "name": "poll_step", "kind": "u64", "required": true }
+      ],
+      "evidence": ["poll", "responses"],
+      "spec": ["https://github.com/nostr-protocol/nips/blob/master/88.md"]
+    },
+    {
+      "id": "nostr.zap@1", "family": "nostr", "title": "Zap: payment with a public receipt",
+      "action_type": "payment", "verify": "C", "trust": "LNURL server issues the receipt",
+      "networks": ["mutinynet", "regtest", "relays"],
+      "params": [
+        { "name": "lightning_address", "kind": "string", "required": true },
+        { "name": "zapper_pubkey", "kind": "xonly", "required": true },
+        { "name": "recipient_pubkey", "kind": "xonly", "required": true },
+        { "name": "amount_msat", "kind": "msat", "required": true }
+      ],
+      "evidence": ["zap_request", "zap_receipt", "preimage"],
+      "spec": ["https://github.com/nostr-protocol/nips/blob/master/57.md"]
+    },
+    {
+      "id": "nostr.nwc-pay@1", "family": "nostr", "title": "Pay through Nostr Wallet Connect",
+      "action_type": "payment", "verify": "C", "trust": "wallet service",
+      "networks": ["mutinynet", "regtest", "relays"],
+      "params": [
+        { "name": "amount_msat", "kind": "msat", "required": true },
+        { "name": "payee_node_id", "kind": "pubkey", "required": true }
+      ],
+      "evidence": ["bolt11", "preimage"],
+      "spec": ["https://github.com/nostr-protocol/nips/blob/master/47.md"]
+    },
+    {
+      "id": "nostr.nip05@1", "family": "nostr", "title": "NIP-05 identifier",
+      "action_type": "verification", "verify": "X", "trust": "domain owner (HTTPS and DNS)",
+      "networks": ["https"],
+      "params": [
+        { "name": "domain", "kind": "string", "required": false }
+      ],
+      "evidence": ["identifier", "pubkey", "json_sha256", "fetched_at"],
+      "spec": ["https://github.com/nostr-protocol/nips/blob/master/05.md"]
+    },
+    {
+      "id": "nostr.badge-award@1", "family": "nostr", "title": "Award a role badge (NIP-58)",
+      "action_type": "signature", "verify": "C", "trust": "issuer key bound by BIP-322",
+      "networks": ["relays"],
+      "params": [
+        { "name": "role", "kind": "slug", "required": true }
+      ],
+      "evidence": ["event"],
+      "spec": ["https://github.com/nostr-protocol/nips/blob/master/58.md"]
+    },
+    {
+      "id": "nostr.member-list@1", "family": "nostr", "title": "Membership list (NIP-51 or NIP-29)",
+      "action_type": "verification", "verify": "C", "trust": "issuer key, or the relay for NIP-29",
+      "networks": ["relays"],
+      "params": [
+        { "name": "list", "kind": "enum:nip51|nip29", "required": true }
+      ],
+      "evidence": ["event"],
+      "spec": ["https://github.com/nostr-protocol/nips/blob/master/51.md", "https://github.com/nostr-protocol/nips/blob/master/29.md"]
+    },
+    {
+      "id": "nostr.nutzap@1", "family": "nostr", "title": "Nutzap: ecash over Nostr (NIP-61)",
+      "action_type": "payment", "verify": "C", "trust": "custodial mint plus relays",
+      "networks": ["testnut", "relays"],
+      "params": [
+        { "name": "recipient_role", "kind": "slug", "required": true },
+        { "name": "amount", "kind": "u64", "required": true }
+      ],
+      "evidence": ["event", "keyset"],
+      "spec": ["https://github.com/nostr-protocol/nips/blob/master/61.md"]
+    }
+  ]
+}

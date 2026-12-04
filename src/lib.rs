@@ -20,6 +20,10 @@ mod account;
 mod actions;
 mod bip322;
 mod connect;
+// Evidence checks for the step catalog (STEPS-CATALOG.md).
+mod evidence;
+#[cfg(test)]
+mod example;
 mod featured;
 mod handoff;
 mod load;
@@ -37,6 +41,8 @@ mod router;
 mod session;
 mod settings;
 mod state;
+// Step catalog v1 (STEPS-CATALOG.md).
+mod steps;
 mod store;
 mod tree_layout;
 

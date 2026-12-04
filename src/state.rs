@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    Definition, Instance, Layer, Load, NodeRef, Provenance, Source, Stage, Step, Tree, UserError,
+    Definition, Instance, Layer, Load, NodeRef, Provenance, Source, Stage, Step, StepRecord, Tree, UserError,
 };
 use crate::nostr::Membership;
 use crate::router::Route;
@@ -215,6 +215,8 @@ pub struct AppState {
     pub busy: Option<Busy>,
     /// Members and roles per institution, read from Nostr relays.
     pub members: HashMap<String, Load<MembersView>>,
+    /// Step records (status, actor, evidence) per instance, read from Citrea.
+    pub records: HashMap<String, Load<Vec<StepRecord>>>,
     /// The members action in progress, in words.
     pub members_busy: Option<String>,
     pub members_error: Option<String>,
@@ -254,6 +256,7 @@ impl AppState {
             define: None,
             busy: None,
             members: HashMap::new(),
+            records: HashMap::new(),
             members_busy: None,
             members_error: None,
             announced: Load::Idle,
@@ -383,7 +386,8 @@ pub enum Msg {
 
     StartInstance { institution: String, definition: String },
     InstanceStarted { institution: String, definition: String, result: Result<(String, String), String> },
-    ExecuteStep { institution: String, definition: String, address: String },
+    ExecuteStep { institution: String, definition: String, address: String, evidence: String },
+    RecordsLoaded { address: String, result: Result<Vec<StepRecord>, UserError> },
     StepExecuted { institution: String, definition: String, address: String, result: Result<String, String> },
 
     OpUpdate { id: u32, stage: OpStage },
@@ -423,6 +427,8 @@ pub enum Msg {
 pub enum DefineThen {
     AddStep,
     RemoveStep(usize),
+    /// A step's type changed: re-render so its params show.
+    Refresh,
     Submit,
 }
 
@@ -445,7 +451,8 @@ pub enum Effect {
     InscribeInstitution { name: String, description: String, website: String, fee_rate: u64 },
     InscribeDefinition { institution: String, name: String, description: String, steps: Vec<Step>, fee_rate: u64 },
     StartInstance { institution: String, definition: String, steps: Vec<Step> },
-    ExecuteStep { institution: String, definition: String, address: String, step: u32 },
+    ExecuteStep { institution: String, definition: String, address: String, step: u32, data: String },
+    LoadRecords { address: String, total: u32 },
     PollConfirmation { op: u32, txid: String },
     LoadMembers(String),
     LoadAnnounced,
@@ -467,7 +474,6 @@ pub enum Effect {
 const MAX_NAME: usize = 80;
 const MAX_STEPS: usize = 12;
 
-/// Apply a message. Returns the effects to run.
 fn apply_settings(state: &mut AppState, settings: crate::settings::Settings, fx: &mut Vec<Effect>) {
     let indexer_changed = settings.ord_url != state.settings.ord_url;
     state.settings = settings;
@@ -479,6 +485,27 @@ fn apply_settings(state: &mut AppState, settings: crate::settings::Settings, fx:
     }
 }
 
+/// The `data` a step sends to Citrea. A plain v0 step sends nothing; a
+/// catalog step sends `{"t": type, "e": evidence}` after the checks this
+/// browser can run pass. Evidence that fails a check is not sent.
+fn step_evidence(step: &Step, evidence: &str, instance: &str, index: u32) -> Result<String, String> {
+    if step.kind.is_empty() {
+        return Ok(String::new());
+    }
+    let evidence = evidence.trim();
+    let value: serde_json::Value = if evidence.is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::from_str(evidence).map_err(|_| "it is not JSON".to_string())?
+    };
+    if !value.is_object() {
+        return Err("it must be a JSON object".to_string());
+    }
+    crate::evidence::verify_step(step, &value, instance, index)?;
+    Ok(crate::evidence::step_data(&step.kind, &value))
+}
+
+/// Apply a message. Returns the effects to run.
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     let mut fx = Vec::new();
     match msg {
@@ -771,6 +798,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     Ok((institution, _definition)) => {
                         state.want_tree(&institution, &mut fx);
                         state.route = Route::Institution { id: institution.clone(), definition: None };
+                        state.records.remove(&address);
                         state.selected = Some(NodeRef::Instance { institution, address });
                     }
                     Err(error) => state.toast(ToastKind::Error, format!("{}: {}", error.what, error.why)),
@@ -875,7 +903,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             } else {
                 state.define = Some(DefineDraft {
                     institution,
-                    steps: vec![Step { name: String::new(), action: "approval".to_string() }],
+                    steps: vec![Step::plain(String::new(), "approval".to_string())],
                     ..DefineDraft::default()
                 });
                 if state.create.fee_rate == 0 {
@@ -894,7 +922,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 match then {
                     DefineThen::AddStep => {
                         if draft.steps.len() < MAX_STEPS {
-                            draft.steps.push(Step { name: String::new(), action: "approval".to_string() });
+                            draft.steps.push(Step::plain(String::new(), "approval".to_string()));
                         }
                     }
                     DefineThen::RemoveStep(index) => {
@@ -902,14 +930,27 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                             draft.steps.remove(index);
                         }
                     }
+                    DefineThen::Refresh => {}
                     DefineThen::Submit => {
                         for step in &mut draft.steps {
                             step.name = step.name.trim().to_string();
+                            step.role = step.role.trim().to_string();
                         }
+                        let catalog_error = draft.steps.iter().filter(|s| !s.kind.is_empty()).find_map(|s| {
+                            let r = crate::steps::StepRef {
+                                name: s.name.clone(),
+                                step: s.kind.clone(),
+                                role: (!s.role.is_empty()).then(|| s.role.clone()),
+                                params: s.params.clone(),
+                            };
+                            crate::steps::check_step(&r).err()
+                        });
                         if draft.name.is_empty() {
                             draft.error = Some("Give the process a name.".to_string());
                         } else if draft.steps.iter().any(|s| s.name.is_empty()) {
                             draft.error = Some("Every step needs a name.".to_string());
+                        } else if let Some(why) = catalog_error {
+                            draft.error = Some(why);
                         } else {
                             draft.busy = true;
                             draft.progress = "Locating the institution's UTXO…".to_string();
@@ -980,26 +1021,43 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 Err(why) => state.toast(ToastKind::Error, format!("Could not start the instance: {why}")),
             }
         }
-        Msg::ExecuteStep { institution, definition, address } => {
+        Msg::ExecuteStep { institution, definition, address, evidence } => {
             if state.evm.is_none() {
                 state.picker = Some(Layer::Citrea);
             } else if state.busy.is_none() {
-                let step = state.tree(&institution).and_then(|t| t.instance(&address)).map(|(_, i)| i.current_step);
-                if let Some(step) = step {
-                    state.busy = Some(Busy::ExecutingStep(address.clone()));
-                    fx.push(Effect::ExecuteStep { institution, definition, address, step });
+                let found = state.tree(&institution).and_then(|t| t.instance(&address)).map(|(d, i)| {
+                    (i.current_step, d.steps.get(i.current_step as usize).cloned().unwrap_or_default())
+                });
+                if let Some((step, def_step)) = found {
+                    match step_evidence(&def_step, &evidence, &address, step) {
+                        Ok(data) => {
+                            state.busy = Some(Busy::ExecutingStep(address.clone()));
+                            fx.push(Effect::ExecuteStep { institution, definition, address, step, data });
+                        }
+                        Err(why) => state.toast(ToastKind::Error, format!("The evidence does not check out: {why}")),
+                    }
                 }
             }
         }
-        Msg::StepExecuted { institution, definition, address: _, result } => {
+        Msg::StepExecuted { institution, definition, address, result } => {
             state.busy = None;
             match result {
                 Ok(_tx) => {
                     state.toast(ToastKind::Success, "Step executed on Citrea testnet.");
                     fx.push(Effect::LoadInstances { institution, definition });
+                    state.records.remove(&address);
                 }
                 Err(why) => state.toast(ToastKind::Error, format!("Could not execute the step: {why}")),
             }
+        }
+        Msg::RecordsLoaded { address, result } => {
+            state.records.insert(
+                address,
+                match result {
+                    Ok(records) => Load::Ready(records),
+                    Err(e) => Load::Failed(e),
+                },
+            );
         }
 
         Msg::OpUpdate { id, stage } => {
@@ -1102,6 +1160,16 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             };
         }
     }
+    // A selected instance shows its step records; fetch them once.
+    if let Some(NodeRef::Instance { institution, address }) = &state.selected {
+        let total = state.tree(institution).and_then(|t| t.instance(address)).map(|(_, i)| i.total_steps);
+        if let Some(total) = total.filter(|t| *t > 0) {
+            if !state.records.contains_key(address) {
+                state.records.insert(address.clone(), Load::Loading);
+                fx.push(Effect::LoadRecords { address: address.clone(), total });
+            }
+        }
+    }
     fx.extend(state.new_toasts.drain(..).map(Effect::ExpireToast));
     fx
 }
@@ -1171,7 +1239,7 @@ mod tests {
     fn definition() -> Definition {
         Definition {
             id: DEF.into(), name: "KYC".into(), description: String::new(),
-            steps: vec![Step { name: "Review".into(), action: "approval".into() }],
+            steps: vec![Step::plain("Review", "approval")],
             provenance: Provenance::Verified, instances: Vec::new(), instances_stage: Stage::Loading,
         }
     }
@@ -1304,7 +1372,7 @@ mod tests {
         let mut s = AppState::new(ID);
         s.btc = Some(btc("tb1p"));
         update(&mut s, Msg::DefineOpen(ID.into()));
-        let one = vec![Step { name: "Review".into(), action: "approval".into() }];
+        let one = vec![Step::plain("Review", "approval")];
         update(&mut s, Msg::DefineEdit { name: "KYC".into(), description: String::new(), steps: one.clone(), then: DefineThen::AddStep });
         assert_eq!(s.define.as_ref().unwrap().steps.len(), 2);
         let two = s.define.as_ref().unwrap().steps.clone();
@@ -1345,7 +1413,7 @@ mod tests {
         d.instances = vec![Instance { address: "0xabc".into(), creator: String::new(), current_step: 1, total_steps: 3, completed: false }];
         t.definitions = vec![d];
         s.trees.insert(ID.into(), Load::Ready(t));
-        let msg = Msg::ExecuteStep { institution: ID.into(), definition: DEF.into(), address: "0xabc".into() };
+        let msg = Msg::ExecuteStep { institution: ID.into(), definition: DEF.into(), address: "0xabc".into(), evidence: String::new() };
         let fx = update(&mut s, msg.clone());
         assert!(matches!(&fx[0], Effect::ExecuteStep { step: 1, .. }));
         assert!(update(&mut s, msg).is_empty());

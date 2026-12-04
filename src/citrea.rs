@@ -913,7 +913,7 @@ async fn poll_receipt_for_instance(
 /// ABI-encode `createInstance(string, string[], string[])`.
 ///
 /// Layout (all offsets in bytes from start of params, i.e. after selector):
-/// ```
+/// ```text
 ///   selector (4 bytes): 6f794b70
 ///   word 0 (offset to string):   → points to templateInscriptionId data
 ///   word 1 (offset to string[]): → points to stepNames array
@@ -980,7 +980,7 @@ fn abi_encode_string(s: &str) -> String {
 /// ABI-encode a `string[]` value.
 ///
 /// Layout:
-/// ```
+/// ```text
 ///   word 0: array length
 ///   word 1..N: offsets to each string (relative to start of array data)
 ///   then: encoded strings one after another
@@ -1018,7 +1018,7 @@ fn abi_encode_string_array(strings: &[String]) -> String {
 /// `data` = JSON-encoded evidence string (empty string for pilot).
 ///
 /// ABI encoding for `executeStep(1, "")`:
-/// ```
+/// ```text
 /// selector  f16e3a23
 /// uint8(1)  0000000000000000000000000000000000000000000000000000000000000001
 /// offset    0000000000000000000000000000000000000000000000000000000000000040
@@ -1026,19 +1026,42 @@ fn abi_encode_string_array(strings: &[String]) -> String {
 /// ```
 ///
 /// Selector: `0xf16e3a23`
-pub async fn execute_step(instance_address: &str, step_index: u32) -> Result<String, String> {
+pub async fn execute_step(instance_address: &str, step_index: u32, data: &str) -> Result<String, String> {
     let from = get_l2_address()?;
-
-    let calldata = "0xf16e3a23\
-        0000000000000000000000000000000000000000000000000000000000000001\
-        0000000000000000000000000000000000000000000000000000000000000040\
-        0000000000000000000000000000000000000000000000000000000000000000";
+    let calldata = encode_execute_step(data);
 
     web_sys::console::log_1(&JsValue::from_str(&format!(
         "[Citrea] BINSTProcess({instance_address}).executeStep(step={step_index}, status=Completed)"
     )));
 
-    send_transaction(&from, instance_address, calldata).await
+    send_transaction(&from, instance_address, &calldata).await
+}
+
+/// `executeStep(1, data)`: status Completed and the evidence string.
+pub fn encode_execute_step(data: &str) -> String {
+    format!("0xf16e3a23{:064x}{:064x}{}", 1, 0x40, abi_encode_string(data))
+}
+
+/// Read one step's record: `getStepState(index)` returns
+/// `(uint8 status, address actor, string data, uint256 timestamp)`.
+pub async fn get_step_record(instance_address: &str, index: u32) -> Result<crate::model::StepRecord, String> {
+    let raw = eth_call(instance_address, &format!("0xac5b070a{index:064x}")).await?;
+    decode_step_record(raw.trim_start_matches("0x"))
+}
+
+pub fn decode_step_record(hex: &str) -> Result<crate::model::StepRecord, String> {
+    if hex.len() < 64 * 4 {
+        return Err("short getStepState result".to_string());
+    }
+    let word = |i: usize| &hex[i * 64..(i + 1) * 64];
+    let num = |w: &str| u64::from_str_radix(&w[w.len() - 16..], 16).map_err(|e| format!("decode: {e}"));
+    let offset = num(word(2))? as usize * 2;
+    Ok(crate::model::StepRecord {
+        status: num(word(0))? as u32,
+        actor: format!("0x{}", &word(1)[24..]),
+        data: decode_abi_string_at(hex, offset)?,
+        timestamp: num(word(3))?,
+    })
 }
 
 /// Read `BINSTProcess.currentStepIndex()` via `eth_call`.
@@ -1356,6 +1379,41 @@ mod tests {
 
     fn strings(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn execute_step_encoding() {
+        // Empty evidence keeps the pilot's exact calldata.
+        assert_eq!(
+            encode_execute_step(""),
+            "0xf16e3a23\
+             0000000000000000000000000000000000000000000000000000000000000001\
+             0000000000000000000000000000000000000000000000000000000000000040\
+             0000000000000000000000000000000000000000000000000000000000000000"
+        );
+        let data = r#"{"t":"ln.preimage-reveal@1","e":{"preimage":"00"}}"#;
+        let enc = encode_execute_step(data);
+        let len = data.len();
+        assert_eq!(&enc[10 + 128..10 + 192], format!("{len:064x}"));
+        assert_eq!(enc.len(), 10 + 192 + len.div_ceil(32) * 64);
+    }
+
+    #[test]
+    fn step_record_decodes() {
+        let data = "hello evidence";
+        let hex = format!(
+            "{:064x}{:0>64}{:064x}{:064x}{}",
+            1,
+            "00000000000000000000000000000000000000a1",
+            0x80,
+            1_700_000_000u64,
+            abi_encode_string(data)
+        );
+        let r = decode_step_record(&hex).unwrap();
+        assert_eq!(r.status, 1);
+        assert_eq!(r.actor, "0x00000000000000000000000000000000000000a1");
+        assert_eq!(r.data, data);
+        assert_eq!(r.timestamp, 1_700_000_000);
     }
 
     #[test]

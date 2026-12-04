@@ -76,6 +76,9 @@ pub(crate) fn definition_from_body(id: &str, body: &str, institution: &str, prov
     if template.institution_id != institution {
         return None;
     }
+    // v1 steps carry a catalog type, role and params that binst-inscription
+    // does not know yet; read them from the raw body.
+    let refs = crate::steps::step_refs(body).unwrap_or_default();
     Some(Definition {
         id: id.to_string(),
         name: template.name,
@@ -83,7 +86,16 @@ pub(crate) fn definition_from_body(id: &str, body: &str, institution: &str, prov
         steps: template
             .steps
             .into_iter()
-            .map(|s| Step { name: s.name, action: s.action_type.unwrap_or_else(|| "approval".to_string()) })
+            .enumerate()
+            .map(|(i, s)| {
+                let mut step = Step::plain(s.name, s.action_type.unwrap_or_else(|| "approval".to_string()));
+                if let Some(Some(r)) = refs.get(i) {
+                    step.kind = r.step.clone();
+                    step.role = r.role.clone().unwrap_or_default();
+                    step.params = r.params.clone();
+                }
+                step
+            })
             .collect(),
         provenance,
         instances: Vec::new(),
@@ -274,6 +286,32 @@ mod tests {
         format!(
             r#"{{"type":"process_template","v":0,"name":"KYC","institution_id":"{institution}","steps":[{{"name":"Review","action_type":"approval"}},{{"name":"Sign"}}]}}"#
         )
+    }
+
+    #[test]
+    fn v1_template_round_trips_through_the_inscribed_body() {
+        use binst_inscription::{BinstEntity, ProcessTemplateBody, StepDef};
+        let mut zap = Step::plain("example-dues-zap", "payment");
+        zap.kind = "nostr.zap@1".into();
+        zap.role = "example-member".into();
+        zap.params.insert("amount_msat".into(), serde_json::json!(21000));
+        let steps = vec![zap.clone(), Step::plain("Review", "approval")];
+        let entity = BinstEntity::ProcessTemplate(ProcessTemplateBody {
+            v: 1,
+            name: "example-membership-dues".into(),
+            institution_id: ID.into(),
+            description: None,
+            citrea_contract: None,
+            steps: steps.iter().map(|s| StepDef { name: s.name.clone(), action_type: Some(s.action.clone()) }).collect(),
+        });
+        let json = crate::actions::template_v1_body(&entity, &steps).to_json().unwrap();
+        let body = String::from_utf8(json).unwrap();
+        assert!(body.contains(r#""catalog":"binst-steps@1""#), "{body}");
+        assert!(body.contains(r#""v":1"#));
+        let def = definition_from_body(DEF, &body, ID, Provenance::Verified).unwrap();
+        assert_eq!(def.steps, steps);
+        assert_eq!(def.steps[0].l2_action(), "nostr.zap@1");
+        assert_eq!(def.steps[1].l2_action(), "approval");
     }
 
     #[test]

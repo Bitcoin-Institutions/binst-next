@@ -18,6 +18,57 @@ use bitcoin::{
 
 use binst_inscription::BinstEntity;
 
+/// What an inscription's JSON body is built from: a typed entity, or a
+/// typed entity plus fields its crate does not know yet (template v1: the
+/// step catalog fields, merged into each step object).
+pub enum Body<'a> {
+    Entity(&'a BinstEntity),
+    Extended {
+        entity: &'a BinstEntity,
+        top: serde_json::Map<String, serde_json::Value>,
+        steps: Vec<serde_json::Map<String, serde_json::Value>>,
+    },
+}
+
+impl<'a> From<&'a BinstEntity> for Body<'a> {
+    fn from(entity: &'a BinstEntity) -> Self {
+        Body::Entity(entity)
+    }
+}
+
+impl Body<'_> {
+    pub fn entity(&self) -> &BinstEntity {
+        match self {
+            Body::Entity(e) | Body::Extended { entity: e, .. } => e,
+        }
+    }
+
+    /// The JSON body as inscribed.
+    pub fn to_json(&self) -> Result<Vec<u8>, String> {
+        let err = |e: serde_json::Error| format!("JSON serialize error: {e}");
+        match self {
+            Body::Entity(e) => serde_json::to_vec(e).map_err(err),
+            Body::Extended { entity, top, steps } => {
+                let mut value = serde_json::to_value(entity).map_err(err)?;
+                let obj = value.as_object_mut().ok_or("entity is not a JSON object")?;
+                for (k, v) in top {
+                    obj.insert(k.clone(), v.clone());
+                }
+                if let Some(list) = obj.get_mut("steps").and_then(|s| s.as_array_mut()) {
+                    for (step, extra) in list.iter_mut().zip(steps) {
+                        if let Some(step) = step.as_object_mut() {
+                            for (k, v) in extra {
+                                step.insert(k.clone(), v.clone());
+                            }
+                        }
+                    }
+                }
+                serde_json::to_vec(&value).map_err(err)
+            }
+        }
+    }
+}
+
 // ── Constants ────────────────────────────────────────────────────
 
 /// Dust limit for Taproot outputs (546 sats).
@@ -96,11 +147,13 @@ impl InscriptionPlan {
 /// The parent ID format is `<txid>i<vout>` (e.g. `abc123...i0`). The txid
 /// bytes are reversed (little-endian) before being pushed, as per the Ordinals
 /// spec.
-pub fn build_inscription_script(
+pub fn build_inscription_script<'a>(
     reveal_key: &XOnlyPublicKey,
-    entity: &BinstEntity,
+    body: impl Into<Body<'a>>,
     parent_inscription_id: Option<&str>,
 ) -> Result<ScriptBuf, String> {
+    let body = body.into();
+    let entity = body.entity();
     // An institution's `admin` is the anchor for control and L2 authorization,
     // so it must be a real x-only key, not a placeholder.
     if let BinstEntity::Institution(inst) = entity {
@@ -112,8 +165,7 @@ pub fn build_inscription_script(
         })?;
     }
 
-    let body = serde_json::to_vec(entity)
-        .map_err(|e| format!("JSON serialize error: {e}"))?;
+    let body = body.to_json()?;
 
     let mut b = ScriptBuilder::new()
         .push_x_only_key(reveal_key)
@@ -207,9 +259,9 @@ fn push_bytes_checked(
 ///   in output 0 so it survives; the child then lands in output 1. Without this,
 ///   tag 3 alone is not sufficient for the indexer to recognise the parent-child
 ///   link.
-pub fn build_commit_reveal(
+pub fn build_commit_reveal<'a>(
     reveal_key: &XOnlyPublicKey,
-    entity: &BinstEntity,
+    entity: impl Into<Body<'a>>,
     utxos: &[Utxo],
     fee_rate_sat_vb: u64,
     change_address: &Address,
