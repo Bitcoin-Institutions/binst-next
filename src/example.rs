@@ -144,7 +144,7 @@ fn template_entity(process: &Process, institution_id: &str) -> BinstEntity {
 
 fn template_body(process: &Process, institution_id: &str) -> String {
     let entity = template_entity(process, institution_id);
-    let bytes = crate::actions::template_v1_body(&entity, &model_steps(process)).to_json().expect("body serialises");
+    let bytes = crate::actions::template_v1_body(&entity, &model_steps(process)).expect("every example step has a role").to_json().expect("body serialises");
     String::from_utf8(bytes).expect("utf-8")
 }
 

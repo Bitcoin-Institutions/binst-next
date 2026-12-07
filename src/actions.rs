@@ -73,6 +73,11 @@ pub async fn inscribe_institution(name: String, description: String, website: St
 // ── Bitcoin: process definition ──────────────────────────────────
 
 pub async fn inscribe_definition(institution: String, name: String, description: String, steps: Vec<Step>, fee_rate: u64) {
+    // Refuse before any wallet prompt; the form checks this too.
+    if let Some(s) = steps.iter().find(|s| !s.kind.is_empty() && s.role.trim().is_empty()) {
+        dispatch(Msg::DefineFailed(missing_role(s)));
+        return;
+    }
     // Provenance needs the institution's sat spent in the child's reveal, so
     // without that UTXO nothing is inscribed.
     let parent_utxo = match fetch_inscription_sat_utxo(&institution).await {
@@ -96,7 +101,17 @@ pub async fn inscribe_definition(institution: String, name: String, description:
             .collect(),
     });
     dispatch(Msg::DefineProgress("Waiting for your wallet: sign the commit, then the institution's input in the reveal.".to_string()));
-    let body = if v1 { template_v1_body(&entity, &steps) } else { (&entity).into() };
+    let body = if v1 {
+        match template_v1_body(&entity, &steps) {
+            Ok(body) => body,
+            Err(why) => {
+                dispatch(Msg::DefineFailed(why));
+                return;
+            }
+        }
+    } else {
+        (&entity).into()
+    };
     match inscribe_serverless(body, fee_rate, Some(&institution), Some(parent_utxo)).await {
         Ok(result) => dispatch(Msg::DefineDone(LocalDefinition {
             id: result.inscription_id,
@@ -110,21 +125,24 @@ pub async fn inscribe_definition(institution: String, name: String, description:
     }
 }
 
-/// A v1 template body: the typed entity plus `catalog` and, per catalog
-/// step, `step`, `role` and `params`.
-pub(crate) fn template_v1_body<'a>(entity: &'a BinstEntity, steps: &[Step]) -> crate::txbuilder::Body<'a> {
+/// A v1 template body: the typed entity plus the pinned `catalog` and, per
+/// catalog step, `step`, `role` and `params`. The schema requires a role on
+/// every catalog step, so a step without one is refused here rather than
+/// inscribed in a form validators reject.
+pub(crate) fn template_v1_body<'a>(entity: &'a BinstEntity, steps: &[Step]) -> Result<crate::txbuilder::Body<'a>, String> {
     use serde_json::{Map, Value};
+    if let Some(s) = steps.iter().find(|s| !s.kind.is_empty() && s.role.trim().is_empty()) {
+        return Err(missing_role(s));
+    }
     let mut top = Map::new();
-    top.insert("catalog".into(), Value::from(format!("{}@{}", crate::steps::catalog().catalog, crate::steps::catalog().version)));
+    top.insert("catalog".into(), crate::steps::catalog_ref());
     let extras = steps
         .iter()
         .map(|s| {
             let mut m = Map::new();
             if !s.kind.is_empty() {
                 m.insert("step".into(), Value::from(s.kind.clone()));
-                if !s.role.is_empty() {
-                    m.insert("role".into(), Value::from(s.role.clone()));
-                }
+                m.insert("role".into(), Value::from(s.role.clone()));
                 if !s.params.is_empty() {
                     m.insert("params".into(), Value::Object(s.params.clone()));
                 }
@@ -132,7 +150,12 @@ pub(crate) fn template_v1_body<'a>(entity: &'a BinstEntity, steps: &[Step]) -> c
             m
         })
         .collect();
-    crate::txbuilder::Body::Extended { entity, top, steps: extras }
+    Ok(crate::txbuilder::Body::Extended { entity, top, steps: extras })
+}
+
+/// Why a catalog step without a role cannot be inscribed.
+pub(crate) fn missing_role(step: &Step) -> String {
+    format!("{}: a catalog step needs a role, the slug of who performs it (e.g. example-treasurer).", step.name)
 }
 
 /// Follow a Bitcoin transaction until it has one confirmation.

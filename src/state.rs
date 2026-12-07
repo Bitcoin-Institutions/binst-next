@@ -937,6 +937,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                             step.role = step.role.trim().to_string();
                         }
                         let catalog_error = draft.steps.iter().filter(|s| !s.kind.is_empty()).find_map(|s| {
+                            if s.role.is_empty() {
+                                return Some(crate::actions::missing_role(s));
+                            }
                             let r = crate::steps::StepRef {
                                 name: s.name.clone(),
                                 step: s.kind.clone(),
@@ -1383,6 +1386,24 @@ mod tests {
         let fx = update(&mut s, Msg::DefineEdit { name: "KYC".into(), description: String::new(), steps: one, then: DefineThen::Submit });
         assert!(matches!(&fx[0], Effect::InscribeDefinition { institution, .. } if institution == ID));
         assert!(s.define.as_ref().unwrap().busy);
+    }
+
+    #[test]
+    fn define_refuses_a_catalog_step_without_a_role() {
+        let mut s = AppState::new(ID);
+        s.btc = Some(btc("tb1p"));
+        update(&mut s, Msg::DefineOpen(ID.into()));
+        let mut label = Step::plain("Receipt", "signature");
+        label.kind = "nostr.label@1".into();
+        label.params.insert("label".into(), serde_json::json!("dues-paid"));
+        label.params.insert("signer_role".into(), serde_json::json!("example-treasurer"));
+        label.role = "  ".into();
+        let fx = update(&mut s, Msg::DefineEdit { name: "Dues".into(), description: String::new(), steps: vec![label.clone()], then: DefineThen::Submit });
+        assert!(fx.is_empty());
+        assert!(s.define.as_ref().unwrap().error.as_deref().unwrap().contains("needs a role"));
+        label.role = "example-treasurer".into();
+        let fx = update(&mut s, Msg::DefineEdit { name: "Dues".into(), description: String::new(), steps: vec![label], then: DefineThen::Submit });
+        assert!(matches!(&fx[0], Effect::InscribeDefinition { .. }), "{:?}", s.define.as_ref().unwrap().error);
     }
 
     #[test]
