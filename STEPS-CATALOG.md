@@ -164,7 +164,7 @@ NIP-46 (bunker, kind 24133) and NIP-07 are **signers** (§2.4), not step types. 
 {
   "v": 1, "type": "process_template", "name": "example-membership-dues",
   "institution_id": "<id>i0",
-  "catalog": "binst-steps@1",
+  "catalog": { "id": "binst-steps@1", "sha256": "<sha256 of assets/steps-catalog.v1.json>" },
   "steps": [
     { "name": "example-dues-zap", "action_type": "payment",
       "step": "nostr.zap@1", "role": "example-member",
@@ -176,7 +176,7 @@ NIP-46 (bunker, kind 24133) and NIP-07 are **signers** (§2.4), not step types. 
 
 - `step` holds the catalog ID. `action_type` stays and comes from a fixed mapping: payments → `payment`, signatures and Nostr → `signature`, threshold and poll → `approval`, NIP-05 and receive → `verification`. The old webapp and current readers then still show something sensible.
 - `params` is validated against the per-type param list in the catalog file. Each param has a `kind` (`msat`, `hex32`, `pubkey`, `slug`, `url`, `enum:a|b`, and so on) that `steps.rs` checks; this is simpler than full JSON Schema. Large params, such as a descriptor, can go in as `params_hash` plus a URL.
-- In the JSON schema, `v: 1` gets its own `$defs/process_template_v1`. v0 stays exactly as it is. **This must land (S2) before any v1 template is inscribed (M4 phase B2–B7)**: the published schema has `v: const 0` and `additionalProperties: false`, so a schema validator rejects v1 inscriptions, which cannot be changed afterwards. S2 should also decide whether a template cites the catalog by hash (`catalog_sha256` of the JSON file) until the catalog is inscribed (S5), because `binst-steps@1` names a file that can still change.
+- In the JSON schema, `v: 1` gets its own `$defs/process_template_v1`. v0 stays exactly as it is. **This must land (S2) before any v1 template is inscribed (M4 phase B2–B7)**: the published schema has `v: const 0` and `additionalProperties: false`, so a schema validator rejects v1 inscriptions, which cannot be changed afterwards. S2 should also decide whether a template cites the catalog by hash (`catalog_sha256` of the JSON file) until the catalog is inscribed (S5), because `binst-steps@1` names a file that can still change. **Decided in S2 (2026-12-04):** `catalog` is `{id, sha256}`, the SHA-256 (lowercase hex) of the exact catalog file bytes, and every catalog step needs a `role`; `catalog.inscription_id` is reserved for S5. binst-next writes this form (`steps::catalog_ref`) and still reads templates that carry the bare string.
 - In `binst-inscription`, `StepDef` gains optional fields `step`, `role`, `params` (`serde_json::Value`) and `verify`. Existing v0 tests are unchanged. That is a change in `binst-protocol` and needs Diego's OK. Until then, binst-next reads these fields from the raw JSON itself.
 - **On L2**, `createInstance(templateId, names, actionTypes)` passes the **catalog ID** as `actionTypes[i]`, for example `"nostr.zap@1"`. R7's `stepsHash` then commits to the step types with no contract change. R8 also commits `sha256(params)` per step.
 - The **catalog** ships as `assets/steps-catalog.v1.json` in binst-next: IDs, param and evidence schemas, verify level, trust and networks, generated from this document. An inscription of the catalog that templates could cite by ID is an open question (§8).
