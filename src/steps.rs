@@ -89,6 +89,17 @@ pub fn catalog() -> &'static Catalog {
     CATALOG.get_or_init(|| serde_json::from_str(CATALOG_JSON).expect("assets/steps-catalog.v1.json is valid"))
 }
 
+/// The catalog reference a v1 template inscribes (schema `$defs/catalog_ref`):
+/// `{"id": "binst-steps@1", "sha256": <hex>}`. The hash covers the exact bytes
+/// of `assets/steps-catalog.v1.json`, so a template stays bound to the
+/// catalog it was written against even if the file changes later.
+pub fn catalog_ref() -> Value {
+    static SHA256: OnceLock<String> = OnceLock::new();
+    let sha256 = SHA256.get_or_init(|| crate::evidence::hex(&Sha256::digest(CATALOG_JSON.as_bytes())));
+    let cat = catalog();
+    serde_json::json!({ "id": format!("{}@{}", cat.catalog, cat.version), "sha256": sha256 })
+}
+
 /// `<family>.<name>@<major>`: lowercase ASCII, at most 32 characters.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn valid_id(id: &str) -> bool {
@@ -237,6 +248,33 @@ pub fn bip322_step_message(chain: u64, instance: &str, step: u32, message: Optio
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The pin a v1 template inscribes. If `assets/steps-catalog.v1.json`
+    /// changes, this value changes with it: templates already inscribed keep
+    /// citing the old hash, so a change means a new catalog version, not an
+    /// edit in place.
+    #[test]
+    fn catalog_ref_pins_the_exact_catalog_bytes() {
+        assert_eq!(
+            catalog_ref(),
+            json!({ "id": "binst-steps@1", "sha256": "d154e01381a683fdca7a024106a99f88251e8727a6397c7bdcaa12605392accb" })
+        );
+    }
+
+    /// Bodies inscribed before the pin carry the bare `"binst-steps@1"`;
+    /// readers load both forms.
+    #[test]
+    fn step_refs_read_both_catalog_forms() {
+        let step = r#"[{"name":"receipt","action_type":"signature","step":"nostr.label@1","role":"example-treasurer","params":{"label":"dues-paid","signer_role":"example-treasurer"}}]"#;
+        let pinned = format!(r#"{{"type":"process_template","v":1,"catalog":{},"steps":{step}}}"#, catalog_ref());
+        let bare = format!(r#"{{"type":"process_template","v":1,"catalog":"binst-steps@1","steps":{step}}}"#);
+        for body in [pinned, bare] {
+            let refs = step_refs(&body).unwrap();
+            let r = refs[0].as_ref().unwrap();
+            assert_eq!((r.step.as_str(), r.role.as_deref()), ("nostr.label@1", Some("example-treasurer")), "{body}");
+            check_step(r).unwrap();
+        }
+    }
 
     #[test]
     fn catalog_parses_with_36_types() {

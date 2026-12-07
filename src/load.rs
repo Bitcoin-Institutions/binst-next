@@ -304,14 +304,29 @@ mod tests {
             citrea_contract: None,
             steps: steps.iter().map(|s| StepDef { name: s.name.clone(), action_type: Some(s.action.clone()) }).collect(),
         });
-        let json = crate::actions::template_v1_body(&entity, &steps).to_json().unwrap();
+        let json = crate::actions::template_v1_body(&entity, &steps).unwrap().to_json().unwrap();
         let body = String::from_utf8(json).unwrap();
-        assert!(body.contains(r#""catalog":"binst-steps@1""#), "{body}");
+        assert!(
+            body.contains(r#""catalog":{"id":"binst-steps@1","sha256":"d154e01381a683fdca7a024106a99f88251e8727a6397c7bdcaa12605392accb"}"#),
+            "{body}"
+        );
         assert!(body.contains(r#""v":1"#));
         let def = definition_from_body(DEF, &body, ID, Provenance::Verified).unwrap();
         assert_eq!(def.steps, steps);
         assert_eq!(def.steps[0].l2_action(), "nostr.zap@1");
         assert_eq!(def.steps[1].l2_action(), "approval");
+
+        // Bodies inscribed before the pin carry the bare catalog string.
+        let bare = body.replace(&crate::steps::catalog_ref().to_string(), r#""binst-steps@1""#);
+        assert!(bare.contains(r#""catalog":"binst-steps@1""#), "{bare}");
+        let def = definition_from_body(DEF, &bare, ID, Provenance::Verified).unwrap();
+        assert_eq!(def.steps, steps);
+
+        // The writer refuses a catalog step without a role.
+        let mut no_role = steps.clone();
+        no_role[0].role.clear();
+        let err = crate::actions::template_v1_body(&entity, &no_role).err().unwrap();
+        assert!(err.contains("example-dues-zap") && err.contains("needs a role"), "{err}");
     }
 
     #[test]
