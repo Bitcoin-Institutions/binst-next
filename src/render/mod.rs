@@ -293,6 +293,36 @@ fn message_for(document: &Document, el: &Element) -> Option<Msg> {
             }
             Msg::ForgetRecovery(id)
         }
+        act if act.starts_with("arkade-") => {
+            use crate::arkade::Ev;
+            let slug = attr(el, "data-slug");
+            let event = match act {
+                "arkade-open" => Ev::Open,
+                "arkade-settle" => Ev::Settle,
+                "arkade-backup" => Ev::Backup,
+                "arkade-issue-control" => Ev::IssueControl,
+                "arkade-issue-role" => Ev::IssueRole { supply: input_value(document, &format!("ark-supply-{slug}")), slug },
+                "arkade-award" => Ev::Send {
+                    asset_id: attr(el, "data-asset"),
+                    address: input_value(document, &format!("ark-award-{slug}")),
+                    amount: "1".to_string(),
+                    slug: Some(slug),
+                },
+                "arkade-send" => {
+                    let index = attr(el, "data-idx");
+                    Ev::Send {
+                        asset_id: attr(el, "data-asset"),
+                        address: input_value(document, &format!("ark-to-{index}")),
+                        amount: input_value(document, &format!("ark-amt-{index}")),
+                        slug: None,
+                    }
+                }
+                "arkade-check" => Ev::Check { address: input_value(document, "ark-check-addr") },
+                "arkade-verify" => Ev::Verify { asset_id: input_value(document, "ark-verify-asset"), issuer: input_value(document, "ark-verify-issuer") },
+                _ => return None,
+            };
+            Msg::Arkade(inst, event)
+        }
         "start-instance" => Msg::StartInstance { institution: inst, definition: id },
         "execute-step" => Msg::ExecuteStep {
             institution: inst,

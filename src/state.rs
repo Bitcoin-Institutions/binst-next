@@ -222,6 +222,8 @@ pub struct AppState {
     pub members_error: Option<String>,
     /// Institutions announced on Nostr relays: `(id, announced name)`.
     pub announced: Load<Vec<(String, String)>>,
+    /// Arkade membership-token panels per institution (see `arkade.rs`).
+    pub arkade: HashMap<String, crate::arkade::Panel>,
     pub ops: Vec<Op>,
     /// Chain data sources (user's own servers or the defaults).
     pub settings: crate::settings::Settings,
@@ -260,6 +262,7 @@ impl AppState {
             members_busy: None,
             members_error: None,
             announced: Load::Idle,
+            arkade: HashMap::new(),
             ops: Vec::new(),
             settings: crate::settings::Settings::default(),
             import_error: None,
@@ -420,6 +423,9 @@ pub enum Msg {
     SettingsChecked(crate::settings::Settings, Result<(), String>),
     SaveSettings(crate::settings::Settings),
     ForgetRecovery(String),
+
+    /// An event for one institution's Arkade token panel.
+    Arkade(String, crate::arkade::Ev),
 }
 
 /// What to do after the define form's fields were read.
@@ -469,6 +475,7 @@ pub enum Effect {
     CheckSettings(crate::settings::Settings),
     CheckRecovery,
     ForgetRecovery(String),
+    Arkade(String, crate::arkade::Fx),
 }
 
 const MAX_NAME: usize = 80;
@@ -1161,6 +1168,16 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 Ok(list) => Load::Ready(list),
                 Err(error) => Load::Failed(error),
             };
+        }
+
+        // ── Arkade membership tokens ─────────────────────────────
+        Msg::Arkade(id, event) => {
+            let holds = state.tree(&id).is_some_and(|t| state.holds(t));
+            let (effects, toast) = crate::arkade::reduce(state.arkade.entry(id.clone()).or_default(), event, holds);
+            if let Some(text) = toast {
+                state.toast(ToastKind::Success, text);
+            }
+            fx.extend(effects.into_iter().map(|e| Effect::Arkade(id.clone(), e)));
         }
     }
     // A selected instance shows its step records; fetch them once.

@@ -18,6 +18,7 @@ use wasm_bindgen::JsCast;
 
 mod account;
 mod actions;
+mod arkade;
 mod bip322;
 mod connect;
 // Evidence checks for the step catalog (STEPS-CATALOG.md).

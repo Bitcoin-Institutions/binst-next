@@ -45,5 +45,17 @@
     new MutationObserver(load).observe(view, { childList: true, subtree: true });
     load();
   </script>
+  <script type="module">
+    // The Arkade token wallet (js/arkade.js, then the 0.9 MB SDK) is fetched
+    // only when a members page opens it; Rust calls this first.
+    window.__arkadeLoad = () =>
+      (window.__arkadeLoading ||= import("./js/arkade.js").then(
+        () => true,
+        (e) => {
+          window.__arkadeLoading = null; // a failed fetch is retried on the next call
+          throw e;
+        },
+      ));
+  </script>
 </body>
 </html>

@@ -22,7 +22,7 @@ pub enum Route {
     NotFound(String),
 }
 
-const LAB_PAGES: [&str; 5] = ["steps", "nostr", "r7", "ark", "ctv"];
+const LAB_PAGES: [&str; 6] = ["steps", "nostr", "r7", "ark", "ctv", "arkade"];
 
 /// Parse `location.hash` (with or without the leading `#`).
 pub fn parse(hash: &str) -> Route {

@@ -94,6 +94,7 @@ fn run(effect: Effect) {
             crate::recovery::forget(&commit_txid);
             crate::render::render();
         }
+        Effect::Arkade(id, fx) => spawn(crate::arkade::run(id, fx)),
         Effect::ExpireToast(id) => spawn(async move {
             if let Some(window) = web_sys::window() {
                 crate::fetch::sleep_ms(&window, 7_000).await;
