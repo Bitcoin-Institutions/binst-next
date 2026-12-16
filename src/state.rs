@@ -432,6 +432,8 @@ pub enum Msg {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DefineThen {
     AddStep,
+    /// Add a step from a payment recipe preset (by slug).
+    AddRecipe(String),
     RemoveStep(usize),
     /// A step's type changed: re-render so its params show.
     Refresh,
@@ -932,6 +934,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                             draft.steps.push(Step::plain(String::new(), "approval".to_string()));
                         }
                     }
+                    DefineThen::AddRecipe(slug) => {
+                        if draft.steps.len() < MAX_STEPS {
+                            if let Some(recipe) = crate::recipes::get(&slug) {
+                                draft.steps.push(recipe.to_step(&recipe.title));
+                            }
+                        }
+                    }
                     DefineThen::RemoveStep(index) => {
                         if draft.steps.len() > 1 && index < draft.steps.len() {
                             draft.steps.remove(index);
@@ -1275,6 +1284,43 @@ mod tests {
         assert_eq!(update(&mut s, Msg::Navigate(route.clone())), vec![Effect::LoadTree(ID.into())]);
         assert_eq!(s.trees.get(ID), Some(&Load::Loading));
         assert!(update(&mut s, Msg::Navigate(route)).is_empty());
+    }
+
+    #[test]
+    fn a_payment_recipe_preset_adds_a_configured_step() {
+        let mut s = AppState::new(ID);
+        s.define = Some(DefineDraft {
+            institution: ID.into(),
+            steps: vec![Step::plain("", "approval")],
+            ..DefineDraft::default()
+        });
+        update(
+            &mut s,
+            Msg::DefineEdit {
+                name: "Dues".into(),
+                description: String::new(),
+                steps: vec![Step::plain("", "approval")],
+                then: DefineThen::AddRecipe("pay-dues-cashu".into()),
+            },
+        );
+        let steps = s.define.as_ref().unwrap().steps.clone();
+        assert_eq!(steps.len(), 2);
+        let added = steps.last().unwrap();
+        // The preset pre-selects the catalog type, the payer role and the v0 action.
+        assert_eq!(added.kind, "nostr.nutzap@1");
+        assert_eq!(added.role, "member");
+        assert_eq!(added.action, "payment");
+        // An unknown slug is a no-op, not a panic.
+        update(
+            &mut s,
+            Msg::DefineEdit {
+                name: "Dues".into(),
+                description: String::new(),
+                steps,
+                then: DefineThen::AddRecipe("nope".into()),
+            },
+        );
+        assert_eq!(s.define.as_ref().unwrap().steps.len(), 2);
     }
 
     #[test]

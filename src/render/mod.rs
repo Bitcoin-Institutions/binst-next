@@ -234,10 +234,11 @@ fn message_for(document: &Document, el: &Element) -> Option<Msg> {
         "create-reset" => Msg::CreateReset,
         "define-open" => Msg::DefineOpen(inst),
         "define-close" => Msg::DefineClose,
-        act @ ("define-add" | "define-remove" | "define-submit") => {
+        act @ ("define-add" | "define-add-recipe" | "define-remove" | "define-submit") => {
             let (name, description, steps) = define_fields(document);
             let then = match act {
                 "define-add" => DefineThen::AddStep,
+                "define-add-recipe" => DefineThen::AddRecipe(attr(el, "data-slug")),
                 "define-remove" => DefineThen::RemoveStep(attr(el, "data-index").parse().ok()?),
                 _ => DefineThen::Submit,
             };
