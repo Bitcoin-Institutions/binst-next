@@ -6,59 +6,13 @@
 //! instead of hand-wiring the type, role, params and evidence each time.
 //!
 //! The recipes live in `assets/step-recipes.v1.json` (embedded here). They name
-//! catalog type IDs (`ln.lnurl-pay@1`, …) as strings. This crate was cut from
-//! `main`, which does not yet carry the step catalog (`steps.rs`), so until that
-//! lands this module keeps its own [`KNOWN_TYPES`] list to catch a typo'd ID and
-//! the define form does not offer recipes yet. Both are wired once the catalog
-//! merges — see `plan.md`. Gated `#[allow(dead_code)]` meanwhile, exactly as
-//! `steps.rs`/`evidence.rs` were before they were wired into the UI.
-#![allow(dead_code)]
+//! catalog type IDs (`ln.lnurl-pay@1`, …) as strings, each checked against the
+//! real [`crate::steps::catalog`] when parsed, so a typo can't slip through. The
+//! define form offers them as presets (see `render/detail.rs`).
 
 use serde::Deserialize;
 
 use crate::model::Step;
-
-/// Every step catalog type ID, carried here only to cross-check recipes while
-/// `steps.rs` is not on this branch. Keep in sync with `steps-catalog.v1.json`
-/// until the catalog merges and this defers to it.
-pub const KNOWN_TYPES: &[&str] = &[
-    "ln.bolt11-pay@1",
-    "ln.bolt12-pay@1",
-    "ln.keysend@1",
-    "ln.lnurl-pay@1",
-    "ln.lnurl-withdraw@1",
-    "ln.hold-invoice@1",
-    "ln.preimage-reveal@1",
-    "ln.lnurl-auth@1",
-    "cashu.mint@1",
-    "cashu.melt@1",
-    "cashu.send@1",
-    "cashu.receive@1",
-    "cashu.p2pk-lock@1",
-    "cashu.htlc-lock@1",
-    "fedimint.join@1",
-    "fedimint.ecash-pay@1",
-    "fedimint.ln-pay@1",
-    "fedimint.peg-in@1",
-    "fedimint.peg-out@1",
-    "btc.pay@1",
-    "btc.psbt-cosign@1",
-    "btc.bip322-sign@1",
-    "btc.timelock@1",
-    "btc.height-reached@1",
-    "btc.vault-spend@1",
-    "nostr.event-sign@1",
-    "nostr.label@1",
-    "nostr.threshold-sign@1",
-    "nostr.poll@1",
-    "nostr.poll-tally@1",
-    "nostr.zap@1",
-    "nostr.nwc-pay@1",
-    "nostr.nip05@1",
-    "nostr.badge-award@1",
-    "nostr.member-list@1",
-    "nostr.nutzap@1",
-];
 
 const RECIPES_JSON: &str = include_str!("../assets/step-recipes.v1.json");
 
@@ -102,8 +56,10 @@ pub struct Recipe {
 }
 
 impl Recipe {
-    /// The params a holder must fill when adding this recipe to a process (the
-    /// ones not already fixed in the template).
+    /// The params filled per instance (not fixed in the template). Not surfaced
+    /// in the define form yet — it shows every catalog param — so it is only
+    /// exercised by tests for now.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn per_instance_params(&self) -> impl Iterator<Item = &RecipeParam> {
         self.params.iter().filter(|p| !p.fixed)
     }
@@ -139,7 +95,7 @@ pub fn parse(json: &str) -> Result<RecipeBook, String> {
         if !seen.insert(recipe.slug.clone()) {
             return Err(format!("duplicate recipe slug: {}", recipe.slug));
         }
-        if !KNOWN_TYPES.contains(&recipe.step_type.as_str()) {
+        if crate::steps::catalog().get(&recipe.step_type).is_none() {
             return Err(format!("recipe {} names an unknown step type {}", recipe.slug, recipe.step_type));
         }
         for param in &recipe.params {
@@ -191,7 +147,7 @@ mod tests {
     fn every_recipe_names_a_real_catalog_type() {
         for recipe in book().recipes {
             assert!(
-                KNOWN_TYPES.contains(&recipe.step_type.as_str()),
+                crate::steps::catalog().get(&recipe.step_type).is_some(),
                 "{} names an unknown type {}",
                 recipe.slug,
                 recipe.step_type

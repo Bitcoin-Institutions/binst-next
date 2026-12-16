@@ -342,6 +342,20 @@ fn param_hint(kind: &str) -> String {
     }
 }
 
+/// Payment-recipe presets: each adds a step pre-set to one catalog type, with
+/// its role and a default name. The holder then fills the type's params as usual.
+fn payment_presets(disabled: &str) -> String {
+    let mut buttons = String::new();
+    for recipe in crate::recipes::book().recipes {
+        buttons.push_str(&format!(
+            r#"<button class="btn small" data-act="define-add-recipe" data-slug="{}"{disabled}>+ {}</button>"#,
+            esc(&recipe.slug),
+            esc(&recipe.title),
+        ));
+    }
+    format!(r#"<div class="presets"><span class="presets-label">Payment presets</span>{buttons}</div>"#)
+}
+
 /// The define-process form. Inputs are read when a button is pressed, so
 /// typing never re-renders the form.
 pub fn define_form(state: &AppState, draft: &DefineDraft) -> String {
@@ -361,11 +375,12 @@ pub fn define_form(state: &AppState, draft: &DefineDraft) -> String {
     let error = draft.error.as_ref().map(|e| format!(r#"<p class="form-error" role="alert">{}</p>"#, esc(e))).unwrap_or_default();
     let progress = if draft.busy { format!(r#"<p class="progress" role="status"><i class="spinner"></i>{}</p>"#, esc(&draft.progress)) } else { String::new() };
     let fee = if state.create.fee_rate > 0 { format!("{} sat/vB", state.create.fee_rate) } else { "estimating…".to_string() };
+    let presets = payment_presets(disabled);
     let body = format!(
         r#"<p class="lede">A process definition is inscribed as a child of <strong>{}</strong>.</p>
 <label class="field"><span>Name</span><input id="d-name" type="text" maxlength="80" placeholder="e.g. Member onboarding" value="{}"{disabled}></label>
 <label class="field"><span>Description <em>optional</em></span><textarea id="d-desc" rows="2" maxlength="280"{disabled}>{}</textarea></label>
-<div class="field"><span>Steps, in order</span>{steps}<button class="btn small" data-act="define-add"{disabled}>+ Add step</button></div>
+<div class="field"><span>Steps, in order</span>{steps}<button class="btn small" data-act="define-add"{disabled}>+ Add step</button>{presets}</div>
 {error}{progress}
 <div class="actions"><button class="btn primary" data-act="define-submit"{disabled}>Inscribe definition</button><button class="btn" data-act="define-close"{disabled}>Cancel</button></div>
 {}<p class="explain">Fee rate {fee}. The institution's UTXO is spent in the reveal and returned to your address, which is what makes this a verified child.</p>"#,
@@ -488,6 +503,17 @@ mod tests {
         assert!(html.contains(r#"data-name="zapper_pubkey""#));
         assert!(html.contains("Contract-verifiable"));
         assert!(html.contains("d-step-role"));
+    }
+
+    #[test]
+    fn define_form_offers_payment_recipe_presets() {
+        let s = state();
+        let draft = DefineDraft { institution: ID.into(), steps: vec![Step::plain("", "approval")], ..DefineDraft::default() };
+        let html = define_form(&s, &draft);
+        assert!(html.contains("Payment presets"));
+        for slug in ["pay-dues-wos", "pay-dues-cashu", "pay-dues-fedimint"] {
+            assert!(html.contains(&format!(r#"data-act="define-add-recipe" data-slug="{slug}""#)), "missing preset {slug}");
+        }
     }
 
     #[test]
