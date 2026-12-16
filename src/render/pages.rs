@@ -305,7 +305,7 @@ struct LabCard {
     adds: &'static str,
 }
 
-const LAB: [LabCard; 5] = [
+const LAB: [LabCard; 6] = [
     LabCard {
         slug: "nostr",
         title: "Nostr members and discovery",
@@ -313,6 +313,14 @@ const LAB: [LabCard; 5] = [
         badge_class: "badge-live",
         what: "Members and roles as NIP-58 badges issued by a Nostr key that the institution's holder vouched for with a BIP-322 signature. Every event is verified before it is shown.",
         adds: "Adds membership without a token, and lists announced institutions from relays. Roles are shown, not enforced on L2.",
+    },
+    LabCard {
+        slug: "arkade",
+        title: "Transferable membership (Arkade)",
+        badge: "Built · experimental · Arkade signet (Ark Labs, beta)",
+        badge_class: "badge-live",
+        what: "One control token and one token per role on Arkade. The holder awards a role by sending 1 unit, and the member can pass it on. Keys stay in the browser.",
+        adds: "Adds the transferable half that NIP-58 badges lack. Signet coins, separate from testnet4; the issuer is checked from the issuing transaction, not from a label.",
     },
     LabCard {
         slug: "r7",
@@ -397,6 +405,10 @@ fn lab(state: &AppState, page: Option<&str>) -> String {
         Some(card) if card.slug == "nostr" => format!(
             r##"<section class="page narrow"><nav class="crumbs" aria-label="Breadcrumb"><a href="#/lab">Lab</a><span>/</span><span>{}</span></nav><span class="badge {}">{}</span><h1>{}</h1><p class="lede">{}</p><p class="sub">{}</p><div class="callout"><div><strong>Open any institution's tree and choose “Members and roles”.</strong><p>Reading works for everyone. Binding a key and issuing roles need the holder's Bitcoin wallet and a NIP-07 Nostr signer.</p></div><a class="btn primary" href="#/institutions">My institutions</a></div>{}</section>"##,
             card.title, card.badge_class, card.badge, card.title, card.what, card.adds, announced(state)
+        ),
+        Some(card) if card.slug == "arkade" => format!(
+            r##"<section class="page narrow"><nav class="crumbs" aria-label="Breadcrumb"><a href="#/lab">Lab</a><span>/</span><span>{}</span></nav><span class="badge {}">{}</span><h1>{}</h1><p class="lede">{}</p><p class="sub">{}</p><div class="callout"><div><strong>Open any institution's tree, choose “Members and roles”, and scroll to “Transferable membership”.</strong><p>Checking an address or a token needs no wallet. Issuing needs the holder's Bitcoin wallet and a few signet sats in the token wallet.</p></div><a class="btn primary" href="#/institutions">My institutions</a></div><div class="card"><h2 class="card-title">What the spike found</h2><ul class="plain"><li>Tokens move between three browser profiles with no sats of their own: the small carrier output travels with the token.</li><li>Anyone can read what an Arkade address holds, with no key. The member has to share their address; an npub does not give it.</li><li>An asset's control asset is only a label: another wallet minted a look-alike naming ours. The check follows who paid for the issuing transaction.</li><li>Not checked: Mutinynet, mainnet, tokens left unrefreshed for months, reissue and burn.</li></ul></div></section>"##,
+            card.title, card.badge_class, card.badge, card.title, card.what, card.adds
         ),
         Some(card) => format!(
             r##"<section class="page narrow"><nav class="crumbs" aria-label="Breadcrumb"><a href="#/lab">Lab</a><span>/</span><span>{}</span></nav><span class="badge {}">{}</span><h1>{}</h1><p class="lede">{}</p><p class="sub">{}</p><div class="callout"><div><strong>Not built yet.</strong><p>This page will host the working demo. Nothing here is simulated in the meantime.</p></div></div></section>"##,
@@ -535,6 +547,15 @@ mod tests {
         assert!(html.contains("hero-fallback"));
         assert!(html.contains("<svg"));
         assert!(html.contains("the motion is illustrative"));
+    }
+
+    #[test]
+    fn the_arkade_lab_page_is_built_and_says_what_was_found() {
+        let s = AppState::new(ID);
+        let html = lab(&s, Some("arkade"));
+        assert!(!html.contains("Not built yet."));
+        assert!(html.contains("Transferable membership") && html.contains("control asset is only a label"));
+        assert!(lab(&s, None).contains(r##"href="#/lab/arkade""##));
     }
 
     #[test]

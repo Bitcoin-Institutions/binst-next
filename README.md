@@ -15,6 +15,7 @@ An institution is an Ordinals inscription on Bitcoin. Its process definitions ar
 | Create an institution, define a process, start an instance, execute a step | Built; not yet exercised with a wallet |
 | Home page with a three.js view of the featured tree (static tree under reduced motion) | Working |
 | Members and roles on Nostr (NIP-58 badges issued by a key the holder vouches for with a BIP-322 signature) | Reading and verification working; binding and issuing not yet exercised with a wallet |
+| Transferable membership: one control token and one token per role on Arkade signet (Ark Labs, beta); award by sending 1 unit, pass it on, check any address or token's issuer | Built; spike passed with three browser profiles on the default signet. Not yet exercised through the app's own page with a wallet |
 | Bitcoin key authorising L2 steps, Ark treasury, covenant vault | Not built (see the Lab page) |
 
 ## What enforces what
@@ -27,6 +28,7 @@ An institution is an Ordinals inscription on Bitcoin. Its process definitions ar
 | Instance state and step order | The Citrea contract |
 | Who may execute a step | Nobody yet: the pilot factory is open to anyone |
 | Members and roles | Signatures only: shown in the app, not enforced on L2 |
+| Who holds a membership token | The Arkade operator (a single operator, beta) and Bitcoin signet behind it. A holder is whoever the operator's indexer lists; who issued a token is read from the issuing transaction, since an asset's control asset is only a label |
 
 ## Run it
 
@@ -50,6 +52,7 @@ trunk serve --port 8090          # the app on http://localhost:8090
 - `src/nostr.rs`, `src/bip322.rs`, `src/relay.rs`, `src/members.rs`: members and roles on Nostr
 - `src/txbuilder.rs`, `src/inscribe.rs`, `src/citrea.rs`, `src/wallet.rs` and others: logic carried over from the earlier pilot web app
 - `assets/js/hero.js`: the home page scene; `assets/vendor/three/`: three.js 0.186.1, unmodified
+- `src/arkade.rs`, `assets/js/arkade.js`: Arkade membership tokens. The bridge holds the keys and loads lazily; reads and the issuer check are plain HTTP. `assets/vendor/arkade/0.5.6/`: the SDK bundled into one file (hashes in `PROVENANCE.md`)
 
 `PROVENANCE.md` lists every file that came from another repository and what changed.
 

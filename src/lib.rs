@@ -17,6 +17,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 mod actions;
+mod arkade;
 mod bip322;
 mod connect;
 mod featured;

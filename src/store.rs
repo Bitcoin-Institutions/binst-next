@@ -79,6 +79,7 @@ fn run(effect: Effect) {
         Effect::PublishRevocations { institution, issuer, revoked } => {
             spawn(crate::members::publish_revocations(institution, issuer, revoked))
         }
+        Effect::Arkade(id, fx) => spawn(crate::arkade::run(id, fx)),
         Effect::ExpireToast(id) => spawn(async move {
             if let Some(window) = web_sys::window() {
                 crate::fetch::sleep_ms(&window, 7_000).await;

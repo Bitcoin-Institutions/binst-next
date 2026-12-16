@@ -187,6 +187,8 @@ pub struct AppState {
     pub members_error: Option<String>,
     /// Institutions announced on Nostr relays: `(id, announced name)`.
     pub announced: Load<Vec<(String, String)>>,
+    /// Arkade membership-token panels per institution (see `arkade.rs`).
+    pub arkade: HashMap<String, crate::arkade::Panel>,
     pub ops: Vec<Op>,
     pub toasts: Vec<Toast>,
     /// Toasts raised during the current update, waiting for their expiry effect.
@@ -216,6 +218,7 @@ impl AppState {
             members_busy: None,
             members_error: None,
             announced: Load::Idle,
+            arkade: HashMap::new(),
             ops: Vec::new(),
             toasts: Vec::new(),
             new_toasts: Vec::new(),
@@ -352,6 +355,8 @@ pub enum Msg {
     MembersFailed(String),
     ReloadAnnounced,
     AnnouncedLoaded(Result<Vec<(String, String)>, UserError>),
+    /// An event for one institution's Arkade token panel.
+    Arkade(String, crate::arkade::Ev),
 }
 
 /// What to do after the define form's fields were read.
@@ -390,6 +395,7 @@ pub enum Effect {
     PublishAward { institution: String, issuer: String, slug: String, member: String },
     PublishRevocations { institution: String, issuer: String, revoked: Vec<(String, String)> },
     ExpireToast(u32),
+    Arkade(String, crate::arkade::Fx),
 }
 
 const MAX_NAME: usize = 80;
@@ -900,6 +906,16 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 Ok(list) => Load::Ready(list),
                 Err(error) => Load::Failed(error),
             };
+        }
+
+        // ── Arkade membership tokens ─────────────────────────────
+        Msg::Arkade(id, event) => {
+            let holds = state.tree(&id).is_some_and(|t| state.holds(t));
+            let (effects, toast) = crate::arkade::reduce(state.arkade.entry(id.clone()).or_default(), event, holds);
+            if let Some(text) = toast {
+                state.toast(ToastKind::Success, text);
+            }
+            fx.extend(effects.into_iter().map(|e| Effect::Arkade(id.clone(), e)));
         }
     }
     fx.extend(state.new_toasts.drain(..).map(Effect::ExpireToast));

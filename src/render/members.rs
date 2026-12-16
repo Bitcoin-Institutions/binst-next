@@ -1,9 +1,10 @@
 //! The members page: who holds which role in an institution, as published
 //! on Nostr and verified against the institution's holder on Bitcoin.
 
+use crate::arkade;
 use crate::model::{short, Load, Tree};
 use crate::nostr::{npub, Membership, Role};
-use crate::render::common::{btc_address_url, copyable, date, error_card, esc, ext_link};
+use crate::render::common::{btc_address_url, clip, copyable, date, error_card, esc, ext_link};
 use crate::state::{AppState, MembersView};
 
 const STATUS: &str = r#"<span class="badge badge-pending">Experimental · Nostr relays · verified against Bitcoin</span>"#;
@@ -26,7 +27,8 @@ pub fn page(state: &AppState, id: &str) -> String {
         (Some(_), Some(Load::Failed(error))) => error_card(error, "reload-members", &format!(r#"data-id="{esc_id}""#)),
         (Some(tree), Some(Load::Ready(view))) => ready(state, tree, view),
     };
-    format!(r#"<section class="page narrow wide-ish">{head}{}{body}{}</section>"#, feedback(state), explainer())
+    let arkade = state.tree(id).map(|tree| arkade_section(state, tree)).unwrap_or_default();
+    format!(r#"<section class="page narrow wide-ish">{head}{}{body}{arkade}{}</section>"#, feedback(state), explainer())
 }
 
 fn feedback(state: &AppState) -> String {
@@ -157,10 +159,233 @@ fn explainer() -> String {
     r#"<div class="card"><h2 class="card-title">How this is verified</h2><ol class="verify"><li><strong>Bitcoin says who holds the institution.</strong> The holder address comes from the inscription indexer.</li><li><strong>The holder vouches for a Nostr key.</strong> Their wallet signs a BIP-322 message naming the key and the inscription. A copied signature fails, because the message names one key.</li><li><strong>That key issues roles.</strong> Roles are NIP-58 badge definitions; members receive badge awards. Events from any other key are ignored.</li><li><strong>Revocation is a BINST convention.</strong> NIP-58 has none, so the same key publishes a replaceable revocation list.</li></ol><p class="explain">If the institution changes hands, the binding stops verifying until the new holder signs one. Relays can withhold events, so an empty answer is not proof that nothing was published.</p></div>"#.to_string()
 }
 
+// ── Transferable membership: Arkade tokens ───────────────────────
+
+fn arkade_section(state: &AppState, tree: &Tree) -> String {
+    let id = tree.institution.id.as_str();
+    let inst = esc(id);
+    let holds = state.holds(tree);
+    let fallback = arkade::Panel::default();
+    let panel = state.arkade.get(id).unwrap_or(&fallback);
+    let roles: Vec<(String, String)> = match state.members.get(id) {
+        Some(Load::Ready(view)) => view
+            .membership
+            .as_ref()
+            .map(|m| m.roles.iter().map(|r| (r.slug.clone(), r.name.clone())).collect())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let mut feedback = String::new();
+    if let Some(busy) = &panel.busy {
+        feedback.push_str(&format!(r#"<p class="progress" role="status"><i class="spinner"></i>{}</p>"#, esc(busy)));
+    }
+    if let Some(error) = &panel.error {
+        feedback.push_str(&format!(r#"<p class="form-error" role="alert">{}</p>"#, esc(error)));
+    }
+    let body = match &panel.wallet {
+        Load::Idle => format!(
+            r#"<div class="actions"><button class="btn primary" data-act="arkade-open" data-inst="{inst}">Open token wallet</button></div><p class="explain">Creates a wallet in this browser (its key stays here) and loads the Arkade SDK, about 0.9 MB. Nothing is sent until you act.</p>"#
+        ),
+        Load::Loading => r#"<p class="progress" aria-busy="true"><i class="spinner"></i>Opening the wallet…</p>"#.to_string(),
+        Load::Failed(error) => error_card(error, "arkade-open", &format!(r#"data-inst="{inst}""#)),
+        Load::Ready(wallet) => arkade_wallet(wallet, &inst, holds, &roles, panel.busy.is_some()),
+    };
+    let default_issuer = match &panel.wallet {
+        Load::Ready(wallet) => wallet.snapshot.ark.clone(),
+        _ => String::new(),
+    };
+    format!(
+        r#"<div class="card arkade"><h2 class="card-title">Transferable membership</h2><span class="badge badge-pending">{}</span><p class="sub">The badges above stay with the member. These Arkade tokens can be passed on: the issuer sends 1 unit to award a role, and the member can send it to someone else. Test coins on signet only.</p>{feedback}{body}</div>{}"#,
+        esc(arkade::LABEL),
+        arkade_check(panel, &default_issuer, &inst)
+    )
+}
+
+fn units(n: u128) -> String {
+    format!("{n} unit{}", if n == 1 { "" } else { "s" })
+}
+
+fn arkade_wallet(wallet: &arkade::Wallet, inst: &str, holds: bool, roles: &[(String, String)], busy: bool) -> String {
+    let disabled = if busy { " disabled" } else { "" };
+    let sats = &wallet.snapshot.sats;
+    let waiting = if sats.boarding_confirmed + sats.boarding_unconfirmed > 0 {
+        format!(
+            " · {} sats at the funding address ({} confirmed)",
+            sats.boarding_confirmed + sats.boarding_unconfirmed,
+            sats.boarding_confirmed
+        )
+    } else {
+        String::new()
+    };
+    let mut out = format!(
+        r#"<dl class="facts"><div class="fact"><dt>Arkade address</dt><dd>{}</dd></div><div class="fact"><dt>Funding address</dt><dd>{}<span class="muted"> signet coins sent here need one confirmation, then Settle moves them into Ark</span></dd></div><div class="fact"><dt>Sats</dt><dd>{} available · {} settled · {} preconfirmed{waiting}</dd></div></dl><div class="actions"><button class="btn small" data-act="arkade-settle" data-inst="{inst}"{disabled}>Settle funds</button><button class="btn small" data-act="arkade-open" data-inst="{inst}"{disabled}>Reload</button><button class="btn small" data-act="arkade-backup" data-inst="{inst}">Download backup</button></div><p class="fineprint">The wallet key lives in this browser only. A backup file holds the recovery phrase; restoring from it is not built yet.</p>"#,
+        copyable(&wallet.snapshot.ark, &short(&wallet.snapshot.ark)),
+        copyable(&wallet.snapshot.boarding, &short(&wallet.snapshot.boarding)),
+        sats.available,
+        sats.settled,
+        sats.preconfirmed,
+    );
+
+    // What this wallet holds. Tokens it issued are managed in the issuer section.
+    let issued_here = |asset_id: &str| {
+        wallet.registry.control.as_ref().is_some_and(|c| c.asset_id == asset_id) || wallet.registry.roles.values().any(|r| r.asset_id == asset_id)
+    };
+    out.push_str(r#"<h3 class="sub-title">Tokens in this wallet</h3>"#);
+    if wallet.tokens.is_empty() {
+        out.push_str(r#"<p class="sub">None yet. Give the Arkade address above to the issuer to be awarded a token.</p>"#);
+    } else {
+        out.push_str(r#"<ul class="members tokens">"#);
+        for (i, token) in wallet.tokens.iter().enumerate() {
+            let asset = esc(&token.asset_id);
+            let role = token.info.as_ref().and_then(|info| info.meta("d")).map(|d| format!(r#"<span class="muted">{}</span>"#, esc(&clip(d, 48)))).unwrap_or_default();
+            let action = if issued_here(&token.asset_id) {
+                r#"<span class="muted">issued by this wallet</span>"#.to_string()
+            } else {
+                format!(
+                    r#"<span class="pass"><input id="ark-to-{i}" type="text" placeholder="tark1… of the next member" aria-label="Arkade address to send {} to"{disabled}><input id="ark-amt-{i}" class="amt" type="text" inputmode="numeric" value="1" aria-label="Units to send"{disabled}><button class="btn small" data-act="arkade-send" data-inst="{inst}" data-asset="{asset}" data-idx="{i}"{disabled}>Pass on</button></span>"#,
+                    esc(&token.name())
+                )
+            };
+            out.push_str(&format!(
+                r#"<li class="member token"><span class="token-name"><strong>{}</strong> {}</span><span class="muted">{} · {}</span>{role}{action}</li>"#,
+                esc(&token.name()),
+                esc(&units(token.amount)),
+                copyable(&token.asset_id, &short(&token.asset_id)),
+                token.info.as_ref().map(|i| format!("supply {}", esc(&i.supply))).unwrap_or_else(|| "asset details unavailable".to_string()),
+            ));
+        }
+        out.push_str("</ul>");
+    }
+
+    if !holds {
+        out.push_str(r#"<p class="explain">Only the wallet that holds the institution issues tokens. Anyone can hold one here and pass it on.</p>"#);
+        return out;
+    }
+
+    // Issuer tools.
+    out.push_str(r#"<h3 class="sub-title">Issue and award</h3>"#);
+    match &wallet.registry.control {
+        None => out.push_str(&format!(
+            r#"<p class="sub">One control token (1 unit) comes first. The role tokens name it as their control asset.</p><div class="actions"><button class="btn primary" data-act="arkade-issue-control" data-inst="{inst}"{disabled}>Issue control token</button></div>"#
+        )),
+        Some(control) => out.push_str(&format!(
+            r#"<p class="sub">Control token <strong>{}</strong> {}. It is a label: anyone can name it in their own asset, so what proves a token is yours is the issuance check below.</p>"#,
+            esc(&control.ticker),
+            copyable(&control.asset_id, &short(&control.asset_id))
+        )),
+    }
+    if roles.is_empty() {
+        out.push_str(r#"<p class="sub">Define roles above (they are NIP-58 badges); each gets its own token.</p>"#);
+    }
+    if wallet.registry.control.is_some() {
+        for (slug, name) in roles {
+            let slug_e = esc(slug);
+            let ticker = arkade::ticker(slug);
+            match wallet.registry.roles.get(slug) {
+                None => out.push_str(&format!(
+                    r#"<div class="role-issue"><strong>{}</strong> <span class="muted">{}</span><div class="award"><input id="ark-supply-{slug_e}" type="text" inputmode="numeric" value="100" aria-label="Supply of the {} token"{disabled}><button class="btn small" data-act="arkade-issue-role" data-inst="{inst}" data-slug="{slug_e}"{disabled}>Issue token</button></div></div>"#,
+                    esc(name),
+                    esc(&ticker),
+                    esc(name)
+                )),
+                Some(issued) => out.push_str(&format!(
+                    r#"<div class="role-issue"><strong>{}</strong> <span class="muted">{} · {} · {} held here</span><div class="award"><input id="ark-award-{slug_e}" type="text" placeholder="tark1… of the new member" aria-label="Arkade address of the member to award {}"{disabled}><button class="btn small" data-act="arkade-award" data-inst="{inst}" data-slug="{slug_e}" data-asset="{}"{disabled}>Award 1 unit</button></div></div>"#,
+                    esc(name),
+                    esc(&issued.ticker),
+                    copyable(&issued.asset_id, &short(&issued.asset_id)),
+                    esc(&units(wallet.units_of(&issued.asset_id))),
+                    esc(name),
+                    esc(&issued.asset_id),
+                )),
+            }
+        }
+    }
+    if !wallet.registry.awards.is_empty() {
+        out.push_str(r#"<ul class="members">"#);
+        for award in wallet.registry.awards.iter().rev().take(10) {
+            out.push_str(&format!(
+                r#"<li class="member"><span class="member-key">{}</span><span class="muted">{} · {}</span></li>"#,
+                copyable(&award.address, &short(&award.address)),
+                esc(&arkade::ticker(&award.slug)),
+                date(award.at),
+            ));
+        }
+        out.push_str("</ul>");
+    }
+    out
+}
+
+fn verdict_badge(verdict: &arkade::Verdict) -> String {
+    match verdict {
+        arkade::Verdict::Issuer => r#"<span class="badge badge-live">✓ paid for by this issuer</span>"#.to_string(),
+        arkade::Verdict::Other(owners) => format!(
+            r#"<span class="badge badge-warn">✗ paid for by someone else ({})</span>"#,
+            esc(&short(owners.first().map(String::as_str).unwrap_or("?")))
+        ),
+        arkade::Verdict::Unknown(why) => format!(r#"<span class="badge badge-pending">? not checked: {}</span>"#, esc(why)),
+    }
+}
+
+/// Reads that need no key and no wallet: anyone can look at an address, or
+/// check who issued a token.
+fn arkade_check(panel: &arkade::Panel, issuer: &str, inst: &str) -> String {
+    let disabled = if panel.reading { " disabled" } else { "" };
+    let lookup = match &panel.lookup {
+        None => String::new(),
+        Some(Err(why)) => format!(r#"<p class="form-error" role="alert">{}</p>"#, esc(why)),
+        Some(Ok(found)) => {
+            let mut rows = String::new();
+            for token in &found.tokens {
+                rows.push_str(&format!(
+                    r#"<li class="member"><strong>{}</strong> {} <span class="muted">{}</span></li>"#,
+                    esc(&token.name()),
+                    esc(&units(token.amount)),
+                    copyable(&token.asset_id, &short(&token.asset_id))
+                ));
+            }
+            if rows.is_empty() {
+                rows.push_str(r#"<li class="member muted">No tokens.</li>"#);
+            }
+            format!(
+                r#"<p class="sub">{} holds {} sats in {} live coin{}.</p><ul class="members">{rows}</ul>"#,
+                esc(&short(&found.address)),
+                found.sats,
+                found.coins,
+                if found.coins == 1 { "" } else { "s" }
+            )
+        }
+    };
+    let verification = match &panel.verification {
+        None => String::new(),
+        Some(Err(why)) => format!(r#"<p class="form-error" role="alert">{}</p>"#, esc(why)),
+        Some(Ok(v)) => {
+            let name = v.info.as_ref().and_then(|i| i.ticker()).unwrap_or("This token");
+            let control = match &v.control {
+                Some((id, verdict)) => format!(
+                    r#"<p class="sub">It names control asset {} {} A control asset is only a label.</p>"#,
+                    copyable(id, &short(id)),
+                    verdict_badge(verdict)
+                ),
+                None => String::new(),
+            };
+            format!(
+                r#"<p class="sub"><strong>{}</strong> {}</p>{control}"#,
+                esc(name),
+                verdict_badge(&v.verdict)
+            )
+        }
+    };
+    let busy = if panel.reading { r#"<p class="progress" role="status"><i class="spinner"></i>Asking the Arkade operator…</p>"# } else { "" };
+    format!(
+        r#"<div class="card"><h2 class="card-title">Check a token or an address</h2><p class="sub">Anyone can read what an Arkade address holds: the operator's indexer answers without a key. An npub does not give the address, so the member has to share it.</p>{busy}<div class="award"><input id="ark-check-addr" type="text" placeholder="tark1… address" aria-label="Arkade address to look up"><button class="btn small" data-act="arkade-check" data-inst="{inst}"{disabled}>Look up</button></div>{lookup}<p class="sub">Who issued a token? The issuer is whoever paid for its issuing transaction, so check the asset against the issuer's address.</p><label class="field"><span>Asset id</span><input id="ark-verify-asset" type="text" placeholder="68 hex characters"></label><label class="field"><span>Issuer's Arkade address</span><input id="ark-verify-issuer" type="text" value="{}" placeholder="tark1… of the institution's issuer"></label><div class="actions"><button class="btn small" data-act="arkade-verify" data-inst="{inst}"{disabled}>Check issuer</button></div>{verification}</div>"#,
+        esc(issuer)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Institution, Source, Stage};
+    use crate::model::{Institution, Source, Stage, UserError};
     use crate::nostr::{Binding, Member};
     use crate::state::BtcSession;
 
@@ -260,5 +485,130 @@ mod tests {
         let mut s = state(Some(bound()));
         s.members_error = Some("Member key: that npub is not valid.".into());
         assert!(page(&s, ID).contains(r#"role="alert">Member key"#));
+    }
+
+    // ── Arkade tokens ──
+
+    const ASSET: &str = "d0cc8b20e70cf1cd28152f5e88c1d3b76461b02dc4189c8c3530de5a6f6f3d740000";
+    const CONTROL: &str = "78b7b7e90f59db3ffe0c603218147d2ffc92f48e2eb4a714941c807e151decf00000";
+    const ADDRESS: &str = "tark1qz9l2ctqalrkjyftxcw7gytm83cm3r9pdudmna4v0gncry56h30x4z40f9kycyzzc55v9zja6g45xvmasyzealh03ayqekxfg073pjg7xjv6p9";
+
+    fn token(asset: &str, amount: u128, ticker: &str) -> arkade::Token {
+        arkade::Token {
+            asset_id: asset.into(),
+            amount,
+            info: Some(arkade::AssetInfo {
+                asset_id: asset.into(),
+                supply: "10".into(),
+                control: None,
+                meta: vec![("ticker".into(), ticker.into()), ("d".into(), format!("binst:{ID}:role:board"))],
+            }),
+        }
+    }
+
+    fn open_wallet(tokens: Vec<arkade::Token>, registry: arkade::Registry, available: u64) -> arkade::Panel {
+        arkade::Panel {
+            wallet: Load::Ready(arkade::Wallet {
+                snapshot: arkade::Snapshot {
+                    ark: ADDRESS.into(),
+                    boarding: "tb1pwvultt3uatc2qk0jzs62jmzzujv6p4mxxhad042qh4srwwnt5j5smh9lw6".into(),
+                    sats: arkade::Sats { available, boarding_confirmed: 10_000, ..arkade::Sats::default() },
+                    assets: vec![],
+                },
+                tokens,
+                registry,
+            }),
+            ..arkade::Panel::default()
+        }
+    }
+
+    fn issued(asset: &str, ticker: &str) -> arkade::Issued {
+        arkade::Issued { asset_id: asset.into(), ticker: ticker.into(), d: String::new() }
+    }
+
+    #[test]
+    fn the_token_section_offers_to_open_a_wallet_and_labels_its_network() {
+        let html = page(&state(Some(bound())), ID);
+        assert!(html.contains("Transferable membership"));
+        assert!(html.contains("Signet · Arkade (Ark Labs, beta) · keys in this browser"));
+        assert!(html.contains(r#"data-act="arkade-open""#));
+        // Reading needs no wallet: the check card is there before anything is opened.
+        // The buttons must carry data-inst, or the result is dispatched to the wrong
+        // panel key ("") and never shown.
+        assert!(html.contains(&format!(r#"data-act="arkade-check" data-inst="{ID}""#)));
+        assert!(html.contains(&format!(r#"data-act="arkade-verify" data-inst="{ID}""#)));
+        assert!(!html.contains("arkade-issue-control"));
+    }
+
+    #[test]
+    fn a_member_sees_their_tokens_and_can_pass_one_on_but_not_issue() {
+        let mut s = state(Some(bound()));
+        s.arkade.insert(ID.into(), open_wallet(vec![token(ASSET, 1, "BINST-<b>board")], arkade::Registry::default(), 0));
+        let html = page(&s, ID);
+        assert!(html.contains("BINST-&lt;b&gt;board"), "ticker is escaped");
+        assert!(html.contains("1 unit") && html.contains(r#"data-act="arkade-send""#) && html.contains(r#"id="ark-to-0""#));
+        assert!(html.contains("Only the wallet that holds the institution issues tokens"));
+        assert!(!html.contains("arkade-issue-control") && !html.contains("arkade-award"));
+        // The wallet's own address is the issuer address the check form starts with.
+        assert!(html.contains(&format!(r#"id="ark-verify-issuer" type="text" value="{ADDRESS}""#)));
+    }
+
+    #[test]
+    fn the_holder_issues_the_control_token_then_one_token_per_role_then_awards() {
+        let mut s = state(Some(bound()));
+        s.btc = Some(BtcSession { address: "tb1pholder".into(), ..BtcSession::default() });
+
+        s.arkade.insert(ID.into(), open_wallet(vec![], arkade::Registry::default(), 9_000));
+        let html = page(&s, ID);
+        assert!(html.contains(r#"data-act="arkade-issue-control""#));
+        assert!(!html.contains("arkade-issue-role"), "roles wait for the control token");
+
+        let control = arkade::Registry { control: Some(issued(CONTROL, "BINST-control")), ..arkade::Registry::default() };
+        s.arkade.insert(ID.into(), open_wallet(vec![token(CONTROL, 1, "BINST-control")], control.clone(), 9_000));
+        let html = page(&s, ID);
+        assert!(html.contains(r#"data-act="arkade-issue-role""#) && html.contains(r#"data-slug="board""#) && html.contains("BINST-board"));
+        assert!(html.contains("issued by this wallet"), "no pass-on form for the control token");
+
+        let mut registry = control;
+        registry.roles.insert("board".into(), issued(ASSET, "BINST-board"));
+        registry.awards.push(arkade::Award { slug: "board".into(), address: ADDRESS.into(), txid: "ab".into(), at: 1_794_000_000 });
+        s.arkade.insert(ID.into(), open_wallet(vec![token(ASSET, 9, "BINST-board")], registry, 9_000));
+        let html = page(&s, ID);
+        assert!(html.contains(r#"data-act="arkade-award""#) && html.contains(&format!(r#"data-asset="{ASSET}""#)));
+        assert!(html.contains("9 units held here"));
+        assert!(html.contains("2026-11-"), "the awards log shows a date");
+    }
+
+    #[test]
+    fn a_running_action_disables_the_buttons_and_shows_progress() {
+        let mut s = state(Some(bound()));
+        let mut panel = open_wallet(vec![], arkade::Registry::default(), 9_000);
+        panel.busy = Some("Waiting for the next Ark round (about a minute)…".into());
+        panel.error = Some("The <operator> did not answer.".into());
+        s.arkade.insert(ID.into(), panel);
+        let html = page(&s, ID);
+        assert!(html.contains("Waiting for the next Ark round") && html.contains("spinner"));
+        assert!(html.contains(r#"data-act="arkade-settle" data-inst="8c511a203232ace2bf5c643a29b329720da1d840a01a94b0dc7cc3ae65c6145di0" disabled"#));
+        assert!(html.contains("The &lt;operator&gt; did not answer."));
+    }
+
+    #[test]
+    fn a_failed_open_offers_a_retry_and_checks_show_their_verdicts() {
+        let mut s = state(Some(bound()));
+        let mut panel = arkade::Panel { wallet: Load::Failed(UserError::new("Opening the token wallet", "the SDK could not be loaded")), ..arkade::Panel::default() };
+        panel.verification = Some(Ok(arkade::Verification {
+            asset_id: ASSET.into(),
+            issuer: ADDRESS.into(),
+            info: Some(token(ASSET, 1, "BINST-board").info.unwrap()),
+            verdict: arkade::Verdict::Issuer,
+            control: Some((CONTROL.into(), arkade::Verdict::Other(vec!["51201bb1f2248c94b90681476b11885ba711e0145236fa9222bdbd61b943eecd2b32".into()]))),
+        }));
+        panel.lookup = Some(Ok(arkade::Lookup { address: ADDRESS.into(), sats: 330, coins: 1, tokens: vec![token(ASSET, 1, "BINST-board")] }));
+        s.arkade.insert(ID.into(), panel);
+        let html = page(&s, ID);
+        assert!(html.contains("Opening the token wallet failed.") && html.contains("the SDK could not be loaded"));
+        assert!(html.contains("✓ paid for by this issuer") && html.contains("✗ paid for by someone else"));
+        assert!(html.contains("A control asset is only a label."));
+        assert!(html.contains("holds 330 sats in 1 live coin."));
     }
 }
