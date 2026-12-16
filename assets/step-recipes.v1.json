@@ -1,0 +1,61 @@
+{
+  "catalog": "binst-steps@1",
+  "version": 1,
+  "spec": "Reusable, institution-agnostic payment-step recipes. Each recipe is a preset over one step catalog type: pick it when defining a process to let a member pay by that rail. Params marked fixed are set in the template; the rest are filled per instance. Test networks only.",
+  "recipes": [
+    {
+      "slug": "pay-dues-wos",
+      "title": "Pay with a Lightning Address (e.g. Wallet of Satoshi)",
+      "rail": "lightning",
+      "step_type": "ln.lnurl-pay@1",
+      "action_type": "payment",
+      "payer_role": "member",
+      "payee": "institution",
+      "params": [
+        { "name": "lightning_address", "kind": "string", "required": true, "fixed": true, "hint": "the institution's Lightning Address (LUD-16) the member pays to" },
+        { "name": "amount_msat", "kind": "msat", "required": true, "fixed": true, "hint": "the dues amount" }
+      ],
+      "evidence": ["bolt11", "preimage", "verify_response"],
+      "verify": "C",
+      "trust": "the member's Lightning wallet (Wallet of Satoshi is the common custodial example) and the payee's LNURL server and domain",
+      "networks": ["mutinynet", "signet", "regtest"],
+      "notes": "Any LUD-16 wallet works; Wallet of Satoshi gives the member a user@walletofsatoshi.com address and pays Lightning Addresses. binst_ref travels in the LUD-12 comment so the payment is bound to this step. The invoice leg verifies on-chain-equivalent (C); resolving the address and LUD-21 state is client-side (X)."
+    },
+    {
+      "slug": "pay-dues-cashu",
+      "title": "Pay with Cashu ecash",
+      "rail": "cashu",
+      "step_type": "nostr.nutzap@1",
+      "action_type": "payment",
+      "payer_role": "member",
+      "payee": "treasurer",
+      "params": [
+        { "name": "mint_url", "kind": "url", "required": true, "fixed": true, "hint": "the mint both sides trust (test mint, e.g. testnut.cashu.space)" },
+        { "name": "amount", "kind": "u64", "required": true, "fixed": true, "hint": "the dues amount in the mint's unit" }
+      ],
+      "evidence": ["nutzap_event", "proofs", "dleq"],
+      "verify": "A",
+      "trust": "the custodial mint, and the treasurer who redeems",
+      "networks": ["testnut", "relays"],
+      "notes": "A Cashu token (NUT-18) sent to the treasurer as a nutzap (Cashu over Nostr) — the example-institution's proven dues pattern, one verifiable step bound to the recipient. Pure-Cashu alternative without Nostr: cashu.send@1 by the member then cashu.receive@1 by the treasurer. DLEQ (NUT-12) proves the mint signed; it does not prove unspent, so the treasurer's redemption (receive) is the attestation."
+    },
+    {
+      "slug": "pay-dues-fedimint",
+      "title": "Pay through a Fedimint federation",
+      "rail": "fedimint",
+      "step_type": "fedimint.ln-pay@1",
+      "action_type": "payment",
+      "payer_role": "member",
+      "payee": "institution",
+      "params": [
+        { "name": "federation_id", "kind": "hex", "required": true, "fixed": false, "hint": "the member's federation (48-byte id from the fed1… invite code)" },
+        { "name": "amount_msat", "kind": "msat", "required": true, "fixed": true, "hint": "the dues amount" }
+      ],
+      "evidence": ["bolt11", "preimage"],
+      "verify": "C",
+      "trust": "the member's federation (guardians, t-of-n) plus the Lightning gateway",
+      "networks": ["mutinynet", "regtest"],
+      "notes": "The member pays the institution's BOLT11 through their federation's gateway; the preimage proves payment (C, as BOLT11). The gateway can fail but cannot steal. Live use waits on the fedimint-web-sdk LNv2 send fix (the WASM panic noted in the step catalog); until then run the federation on Mutinynet or regtest with devimint."
+    }
+  ]
+}

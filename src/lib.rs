@@ -27,6 +27,7 @@ mod members;
 mod model;
 mod nostr;
 mod qr;
+mod recipes;
 mod recovery;
 mod relay;
 mod reveal;
