@@ -1,6 +1,6 @@
 # Sovereign wallets for BINST Next: options and a phased plan (2026-11-16)
 
-**Status (2026-11-17):** Diego picked W0 + W1 + W2. They are built on branch `wip/sovereign-wallets` (see "Built" at the end); W3–W6 are not.
+**Status, 23 December 2026.** Phases W0, W1 and W2 are built and on `main` since 2026-12-03 (see "Built" at the end). W3 to W6 are not. This is a design record of 2026-11-16; statements about third-party wallets were checked on that date and not since.
 
 **Goal:** rely less on commercial browser-extension wallets (UniSat, Xverse, Leather, MetaMask). Let people use their own desktop wallet apps, hardware or air-gapped signers, and their own Bitcoin Core and ord nodes.
 

@@ -1,6 +1,8 @@
-# BINST step catalog v1 (proposal, 2026-11-16)
+# BINST step catalog, version 1
 
-Status: **approved 2026-11-16; S0 and S1 built** (committed 58cfc21 on `wip/steps-catalog`). M4 drafts and dry-run plan: `examples/example-institution/` (branch `wip/example-institution`). Diego answered the §8 questions on 2026-11-18; §6 and §7 reflect those answers.
+**Status, 23 December 2026.** The catalog (`assets/steps-catalog.v1.json`, 36 types), version 1 of the process definition in the schema, and the checks in the browser are implemented and on `main`. The contract that would verify evidence (R8, §5) and the one that would authorise steps by the holder's key (R7) are not deployed. The sample institution (§6) has not been published.
+
+This is a design record. It was written on 2026-11-16, its §8 questions were answered on 2026-11-18, and later decisions are marked with their dates. Where it speaks of a proposal, read it together with this status. A summary for readers is in the [book](https://bitcoin-institutions.github.io/binst-pilot-docs/protocol/step-catalog.html).
 
 The catalog defines a standard set of process step types built on payments, signatures and Nostr actions. It also plans one sample institution, `example-institution`, that uses them. Testnet only, never mainnet. Nothing here is broadcast or published.
 
